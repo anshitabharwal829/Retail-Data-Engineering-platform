@@ -7,6 +7,7 @@ backend/analytics.py and serves JSON to the React frontend.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from backend import analytics
+from backend.security import SecurityMiddleware, configure_logging
 from ingestion.common import get_logger, load_env
 from ingestion.file_ingestion import read_records
 
@@ -71,7 +73,11 @@ class SiteInfo(BaseModel):
 
 
 class Health(BaseModel):
-    status: str = Field(examples=["ok"])
+    status: str = Field(description="ok | degraded (process is up but dataset files are missing)", examples=["ok"])
+    version: str
+    uptime_seconds: float
+    datasets_ok: bool
+    missing: list[str] = Field(default_factory=list, description="Dataset files that are not present")
 
 
 class Filters(BaseModel):
@@ -132,16 +138,21 @@ Errors: `404` unknown year/country, `503` dataset files missing (run `python -m 
 
 TAGS = [
     {"name": "0. Site", "description": "Content for the public home page"},
-    {"name": "1. System", "description": "Liveness check"},
+    {"name": "1. System", "description": "Liveness (/api/health) and readiness (/api/ready) checks"},
     {"name": "2. Filters", "description": "Values accepted by the dashboard filters"},
     {"name": "3. Dashboard", "description": "KPIs and breakdowns for one year"},
 ]
 
 
+VERSION = "1.0.0"
+
+
 def create_app(datasets_dir: Path | None = None, mount_site: bool = False) -> FastAPI:
     load_env()
+    configure_logging()
+    started = time.monotonic()
     store = DataStore(datasets_dir or Path(os.getenv("DATASETS_DIR", "datasets")))
-    app = FastAPI(title="Retail Dashboard API", version="1.0.0", description=DESCRIPTION,
+    app = FastAPI(title="Retail Dashboard API", version=VERSION, description=DESCRIPTION,
                   openapi_tags=TAGS, docs_url="/docs", redoc_url="/redoc",
                   swagger_ui_parameters={"docExpansion": "list", "tryItOutEnabled": True,
                                          "displayRequestDuration": True})
@@ -149,15 +160,31 @@ def create_app(datasets_dir: Path | None = None, mount_site: bool = False) -> Fa
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in origins],
                        allow_methods=["GET"], allow_headers=["*"])
 
+    app.add_middleware(SecurityMiddleware)
+
     def load() -> tuple[list[analytics.Order], dict[str, int]]:
         try:
             return store.get()
         except FileNotFoundError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    @app.get("/api/health", response_model=Health, tags=["1. System"], summary="Health check")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def dataset_state() -> tuple[bool, list[str]]:
+        missing = [str(p) for p in store._files.values() if not p.is_file()]
+        return not missing, missing
+
+    @app.get("/api/health", response_model=Health, tags=["1. System"], summary="Liveness check (always 200 while the process is up)")
+    def health() -> dict[str, Any]:
+        ok, missing = dataset_state()
+        return {"status": "ok" if ok else "degraded", "version": VERSION,
+                "uptime_seconds": round(time.monotonic() - started, 1), "datasets_ok": ok, "missing": missing}
+
+    @app.get("/api/ready", response_model=Health, tags=["1. System"], summary="Readiness check (503 if datasets are missing)",
+             responses={503: {"description": "Dataset files missing"}})
+    def ready() -> dict[str, Any]:
+        ok, missing = dataset_state()
+        if not ok:
+            raise HTTPException(status_code=503, detail=f"Missing dataset files: {', '.join(missing)}")
+        return health()
 
     @app.get("/api/site", response_model=SiteInfo, tags=["0. Site"], summary="Home page content (stats + featured products)",
              responses={503: {"description": "Dataset files missing"}})
