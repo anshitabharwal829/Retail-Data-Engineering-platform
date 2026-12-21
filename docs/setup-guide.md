@@ -55,3 +55,15 @@ python -m webshop.app                # http://127.0.0.1:8011
 Browse, search, filter, add to cart and check out (payment is simulated; ~10% fail). Each checkout writes:
 - `orders` (one row per cart line, IDs from 1,000,001), `customers_web`, `payments_web` into SQLite (`data_out/webshop.db`), or MySQL with `STORE_BACKEND=mysql` (same DB as section 5; then `ingestion.mysql_extractor` picks the web orders up too).
 - `datasets/website-events/live_events.jsonl`: page_view, search, add_to_cart, remove_from_cart, purchase events.
+
+## 9. Analytics dashboard (Python API + React)
+```bash
+python -m datasets.generate_data --years 3 --start-year 2024   # data must span several years
+uvicorn backend.main:app --port 8013                           # API: /api/filters, /api/dashboard?year=2025&country=India
+cd frontend && npm install && npm run dev                      # http://localhost:5173 (proxies /api to :8013)
+```
+Set `VITE_BACKEND_URL` if the API runs elsewhere. If the backend is stopped, every card shows an error with a Retry button.
+
+Revenue rules used by the dashboard: orders with status PLACED/SHIPPED/DELIVERED only; the first row per `order_id` is kept; rows with a bad timestamp, NULL/negative amount, non-positive quantity or an unknown customer/product are dropped and counted in the API's `quality` field. Customer segments are by lifetime spend (top 15% High-Value, next 35% Mid-Value, rest Low-Value).
+
+Ports: storefront 8011, mock products API 8012, dashboard API 8013, React dev server 5173.

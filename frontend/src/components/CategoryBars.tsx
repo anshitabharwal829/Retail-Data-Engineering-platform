@@ -13,7 +13,7 @@ export function CategoryBars({ items }: { items: NamedValue[] }) {
           <span className="hbars__track">
             <span className="hbars__bar" style={{ width: `${(it.value / max) * 100}%` }} />
           </span>
-          <span className="hbars__val">{money(it.value, 0)}</span>
+          <span className="hbars__val">{money(it.value)}</span>
         </li>
       ))}
     </ul>

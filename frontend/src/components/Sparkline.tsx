@@ -1,5 +1,3 @@
-"use client";
-
 import { Area, AreaChart, ResponsiveContainer, YAxis } from "recharts";
 
 interface SparklineProps {

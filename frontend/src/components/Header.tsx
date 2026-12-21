@@ -1,4 +1,4 @@
-import { YEARS, type Year } from "@/lib/types";
+import type { Year } from "@/lib/types";
 
 interface HeaderProps {
   year: Year;
@@ -6,6 +6,7 @@ interface HeaderProps {
   country: string;
   onCountry: (c: string) => void;
   countries: string[];
+  years: Year[];
 }
 
 function Logo() {
@@ -18,7 +19,7 @@ function Logo() {
   );
 }
 
-export function Header({ year, onYear, country, onCountry, countries }: HeaderProps) {
+export function Header({ year, onYear, country, onCountry, countries, years }: HeaderProps) {
   return (
     <header className="header">
       <div className="header__brand">
@@ -36,7 +37,7 @@ export function Header({ year, onYear, country, onCountry, countries }: HeaderPr
           </select>
         </div>
         <div className="years" role="group" aria-label="Year">
-          {YEARS.map((y) => (
+          {years.map((y) => (
             <button key={y} type="button" aria-pressed={y === year} className={y === year ? "years__btn is-on" : "years__btn"} onClick={() => onYear(y)}>
               {y}
             </button>

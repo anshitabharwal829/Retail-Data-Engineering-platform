@@ -21,3 +21,4 @@ Phase list is being replaced with the 10 phases (0-9) from the corrected plan, o
 ## Status
 - Phase 1 code written (generator, extractors, tests, docs). 20 tests pass.
 - docs/PLAN.md still holds the OLD plan: the corrected file was not attached to the last message.
+- Extra (not in the supplied plan): Flask storefront `webshop/` (port 8011), analytics API `backend/` (FastAPI, 8013) and React+Vite dashboard `frontend/` (5173). Backend is Python, frontend is React (user requirement).

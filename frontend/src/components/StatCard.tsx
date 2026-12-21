@@ -11,7 +11,7 @@ interface StatCardProps {
 
 function fmt(kpi: Kpi, v: number): string {
   if (kpi.format === "money") return money(v);
-  if (kpi.format === "decimal") return v.toFixed(2);
+  if (kpi.format === "decimal") return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return compact(v);
 }
 

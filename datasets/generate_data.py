@@ -19,7 +19,16 @@ from ingestion.common import get_logger, load_env, require_env
 
 log = get_logger("generate_data")
 
-CITIES = ["Delhi", "Mumbai", "Bengaluru", "Chennai", "Kolkata", "Pune", "Hyderabad"]
+# country -> cities, and relative customer weight (US/India heavy, like the dashboard reference)
+GEO: dict[str, tuple[list[str], int]] = {
+    "United States": (["New York", "Chicago", "Austin", "Seattle"], 38),
+    "India": (["Delhi", "Mumbai", "Bengaluru", "Chennai", "Pune"], 28),
+    "United Kingdom": (["London", "Manchester", "Leeds"], 12),
+    "Germany": (["Berlin", "Munich", "Hamburg"], 11),
+    "Brazil": (["Sao Paulo", "Rio de Janeiro"], 11),
+}
+COUNTRIES = list(GEO)
+COUNTRY_W = [GEO[c][1] for c in COUNTRIES]
 CATEGORIES = ["Electronics", "Books", "Home", "Clothing", "Toys", "Sports", "Grocery"]
 ORDER_STATUS = ["PLACED", "SHIPPED", "DELIVERED", "CANCELLED", "RETURNED"]
 ORDER_W = [10, 20, 55, 10, 5]
@@ -30,7 +39,6 @@ FIRST = ["Aarav", "Diya", "Vihaan", "Anaya", "Kabir", "Isha", "Rohan", "Meera", 
 LAST = ["Sharma", "Verma", "Iyer", "Khan", "Patel", "Nair", "Singh", "Das", "Reddy", "Gupta"]
 NOUNS = ["Headphones", "Notebook", "Lamp", "T-Shirt", "Puzzle", "Yoga Mat", "Coffee", "Speaker", "Backpack", "Bottle"]
 ORPHAN_ID = 9_000_000
-BASE_DATE = datetime(2026, 1, 1)
 
 
 @dataclass
@@ -41,16 +49,27 @@ class GenConfig:
     dirty_rate: float = 0.05
     seed: int = 42
     out_dir: Path = Path("datasets")
+    start_year: int = 2024
+    years: int = 3
 
     def validate(self) -> None:
         if min(self.customers, self.products, self.orders) < 1:
             raise ValueError("customers, products and orders must be >= 1")
         if not 0.0 <= self.dirty_rate <= 1.0:
             raise ValueError("dirty_rate must be between 0 and 1")
+        if self.years < 1:
+            raise ValueError("years must be >= 1")
 
 
 def _ts(rng: random.Random, start: datetime, days: int = 330) -> datetime:
     return start + timedelta(seconds=rng.randint(0, days * 86400))
+
+
+def _span_ts(rng: random.Random, cfg: "GenConfig") -> datetime:
+    """Random timestamp spread across cfg.years calendar years from Jan 1 of start_year."""
+    start = datetime(cfg.start_year, 1, 1)
+    end = datetime(cfg.start_year + cfg.years, 1, 1) - timedelta(seconds=1)
+    return start + timedelta(seconds=rng.randint(0, int((end - start).total_seconds())))
 
 
 def _fmt(dt: datetime) -> str:
@@ -67,16 +86,19 @@ def generate(cfg: GenConfig) -> dict[str, list[dict[str, Any]]]:
     rng = random.Random(cfg.seed)
     dirty = lambda: rng.random() < cfg.dirty_rate  # noqa: E731
 
+    base = datetime(cfg.start_year, 1, 1)
     customers = []
     for cid in range(1, cfg.customers + 1):
-        city = rng.choice(CITIES)
+        country = rng.choices(COUNTRIES, COUNTRY_W)[0]
+        city = rng.choice(GEO[country][0])
         name = f"{rng.choice(FIRST)} {rng.choice(LAST)}"
         customers.append({
             "customer_id": cid,
             "customer_name": name,
             "email": f"user{cid}@example.com",
             "city": _mangle_city(rng, city) if dirty() else city,
-            "created_at": _fmt(_ts(rng, BASE_DATE - timedelta(days=365))),
+            "country": country,
+            "created_at": _fmt(_ts(rng, base - timedelta(days=365))),
         })
 
     products = []
@@ -101,7 +123,7 @@ def generate(cfg: GenConfig) -> dict[str, list[dict[str, Any]]]:
             "quantity": qty,
             "order_amount": round(price[pid] * qty, 2),
             "order_status": rng.choices(ORDER_STATUS, ORDER_W)[0],
-            "order_timestamp": _fmt(_ts(rng, BASE_DATE)),
+            "order_timestamp": _fmt(_span_ts(rng, cfg)),
         }
         if dirty():
             row["order_amount"] = None
@@ -134,7 +156,7 @@ def generate(cfg: GenConfig) -> dict[str, list[dict[str, Any]]]:
             continue
         status = rng.choices(PAY_STATUS, [75, 10, 10, 5])[0]
         amount = row["order_amount"] if row["order_amount"] is not None else round(rng.uniform(50, 5000), 2)
-        ts = datetime.strptime("2026-01-01 00:00:00", "%Y-%m-%d %H:%M:%S") + timedelta(seconds=rng.randint(0, 330 * 86400))
+        ts = _span_ts(rng, cfg)
         payments.append({
             "payment_id": pay_id,
             "order_id": row["order_id"],
@@ -149,7 +171,7 @@ def generate(cfg: GenConfig) -> dict[str, list[dict[str, Any]]]:
             "payment_id": pay_id, "order_id": ORPHAN_ID + rng.randint(0, 999),
             "payment_method": rng.choice(PAY_METHODS), "payment_status": "SUCCESS",
             "payment_amount": round(rng.uniform(50, 5000), 2),
-            "payment_timestamp": _fmt(_ts(rng, BASE_DATE)),
+            "payment_timestamp": _fmt(_span_ts(rng, cfg)),
         })
         pay_id += 1
 
@@ -161,7 +183,7 @@ def generate(cfg: GenConfig) -> dict[str, list[dict[str, Any]]]:
                 "product_id": pid,
                 "stock_quantity": -rng.randint(1, 20) if dirty() else qty,
                 "warehouse_id": f"WH{wh}",
-                "updated_at": _fmt(_ts(rng, BASE_DATE)),
+                "updated_at": _fmt(_span_ts(rng, cfg)),
             })
 
     events = []
@@ -171,7 +193,7 @@ def generate(cfg: GenConfig) -> dict[str, list[dict[str, Any]]]:
             "user_id": rng.randint(1, cfg.customers) if not dirty() else None,
             "event_type": rng.choice(EVENT_TYPES),
             "product_id": rng.randint(1, cfg.products) if not dirty() else ORPHAN_ID,
-            "event_timestamp": _fmt(_ts(rng, BASE_DATE)),
+            "event_timestamp": _fmt(_span_ts(rng, cfg)),
         })
 
     return {"customers": customers, "products": products, "orders": orders,
@@ -225,7 +247,7 @@ def write_all(data: dict[str, list[dict[str, Any]]], out: Path) -> None:
     with (out / "website-events" / "events.jsonl").open("w", encoding="utf-8") as fh:
         for e in data["website-events"]:
             fh.write(json.dumps(e) + "\n")
-    (out / "orders").mkdir(parents=True, exist_ok=True)
+    _write_csv(out / "orders" / "orders.csv", data["orders"])  # file copy; mysql_extractor can overwrite it
     write_mysql_seed(out / "mysql_seed.sql", data["orders"])
     for name, rows in data.items():
         log.info("wrote %-15s %6d rows", name, len(rows))
@@ -260,10 +282,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--orders", type=int, default=5000)
     p.add_argument("--dirty-rate", type=float, default=0.05)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--start-year", type=int, default=2024)
+    p.add_argument("--years", type=int, default=3, help="number of calendar years of history")
     p.add_argument("--out-dir", type=Path, default=Path("datasets"))
     p.add_argument("--load-mysql", action="store_true", help="also load orders into MySQL")
     a = p.parse_args(argv)
-    cfg = GenConfig(a.customers, a.products, a.orders, a.dirty_rate, a.seed, a.out_dir)
+    cfg = GenConfig(a.customers, a.products, a.orders, a.dirty_rate, a.seed, a.out_dir, a.start_year, a.years)
     try:
         data = generate(cfg)
         write_all(data, cfg.out_dir)

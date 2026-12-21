@@ -30,7 +30,7 @@ def test_ids_consistent_when_clean():
     assert all(p["order_id"] in orders for p in d["payments"])
     assert all(i["product_id"] in prod for i in d["inventory"])
     assert all(o["order_amount"] is not None for o in d["orders"])
-    assert {c["city"] for c in d["customers"]}.isdisjoint({"delhi", "DELHI"})
+    assert not any(c["city"].islower() or c["city"].isupper() for c in d["customers"])
 
 
 def test_dirty_data_present():
@@ -42,8 +42,8 @@ def test_dirty_data_present():
     assert any(o["product_id"] >= ORPHAN_ID for o in d["orders"])   # orphan product
     ok = [o for o in d["orders"] if o["order_timestamp"][:2] == "20" and "-13-" not in o["order_timestamp"]]
     assert len(ok) < len(d["orders"])                             # bad dates
-    cities = {c["city"] for c in d["customers"]}
-    assert {"delhi", "DELHI", "Delhi"} <= cities                  # casing variants
+    cities = [c["city"] for c in d["customers"]]
+    assert any(c.islower() for c in cities) and any(c.isupper() for c in cities)  # casing variants
     cust_orders = {o["order_id"] for o in d["orders"]}
     assert any(p["order_id"] not in cust_orders for p in d["payments"])  # orphan payments
 
@@ -68,3 +68,14 @@ def test_write_all(tmp_path):
     for f in ["customers/customers.csv", "payments/payments.csv", "inventory/inventory.csv",
               "products/products.json", "website-events/events.jsonl", "mysql_seed.sql"]:
         assert (tmp_path / f).stat().st_size > 0
+
+
+def test_countries_and_multi_year_history():
+    from datasets.generate_data import COUNTRIES
+    d = generate(cfg(dirty_rate=0.0, orders=2000))
+    assert {c["country"] for c in d["customers"]} <= set(COUNTRIES)
+    assert len({c["country"] for c in d["customers"]}) == len(COUNTRIES)
+    years = {o["order_timestamp"][:4] for o in d["orders"]}
+    assert years == {"2024", "2025", "2026"}
+    one = generate(cfg(dirty_rate=0.0, years=1, start_year=2023))
+    assert {o["order_timestamp"][:4] for o in one["orders"]} == {"2023"}

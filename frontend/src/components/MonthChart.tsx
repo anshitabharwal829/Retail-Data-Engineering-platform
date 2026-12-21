@@ -1,5 +1,3 @@
-"use client";
-
 import { useId, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Metric, MonthPoint } from "@/lib/types";
@@ -22,6 +20,19 @@ function Lollipop({ x = 0, y = 0, width = 0, height = 0 }: ShapeProps) {
       <circle cx={cx} cy={y} r={9} fill="#8b2fe0" />
     </g>
   );
+}
+
+/** Round axis bounds to a 1/2/5 x 10^n step so ticks read cleanly at any magnitude. */
+function niceScale(min: number, max: number): { lo: number; hi: number; ticks: number[] } {
+  const raw = Math.max((max - min) / 3, 1e-9);
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / pow;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
+  const lo = Math.max(Math.floor(min / step) * step, 0);
+  const hi = Math.ceil(max / step) * step;
+  const ticks: number[] = [];
+  for (let t = lo + step; t <= hi + step / 1000; t += step) ticks.push(t);
+  return { lo, hi, ticks };
 }
 
 export function MonthTabs({ value, onChange }: { value: Metric; onChange: (m: Metric) => void }) {
@@ -47,13 +58,9 @@ export function MonthTabs({ value, onChange }: { value: Metric; onChange: (m: Me
 
 export function MonthChart({ data, metric }: { data: MonthPoint[]; metric: Metric }) {
   const rows = data.map((d, i) => ({ ...d, full: FULL[i] }));
-  const fmt = (v: number) => (metric === "sales" ? money(v, 0) : compact(v, 0));
+  const fmt = (v: number) => (metric === "sales" ? money(v, 1) : compact(v, 0));
   const vals = data.map((d) => d[metric]);
-  const step = metric === "sales" ? 10000 : metric === "quantity" ? 100 : 50;
-  const lo = Math.max(Math.floor((Math.min(...vals) * 0.8) / step) * step, 0);
-  const hi = Math.ceil((Math.max(...vals) * 1.05) / step) * step;
-  const ticks: number[] = [];
-  for (let t = Math.ceil(lo / step) * step + (lo % step === 0 ? step : 0); t <= hi; t += step) ticks.push(t);
+  const { lo, hi, ticks } = niceScale(Math.min(...vals) * 0.8, Math.max(...vals) * 1.05);
   return (
     <div className="month" role="img" aria-label={`${metric} by month`}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 520, height: 230 }}>

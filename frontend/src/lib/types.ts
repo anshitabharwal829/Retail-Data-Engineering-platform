@@ -1,5 +1,4 @@
-export type Year = 2022 | 2023 | 2024 | 2025;
-export const YEARS: Year[] = [2022, 2023, 2024, 2025];
+export type Year = number;
 
 export type Metric = "sales" | "quantity" | "orders";
 
@@ -32,7 +31,14 @@ export interface CountryRow {
   share: number;
 }
 
+export interface Filters {
+  years: Year[];
+  countries: string[];
+}
+
 export interface DashboardData {
+  empty: boolean;
+  quality?: Record<string, number>;
   kpis: Kpi[];
   categories: NamedValue[];
   months: MonthPoint[];

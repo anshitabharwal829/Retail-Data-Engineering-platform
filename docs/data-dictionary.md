@@ -1,7 +1,7 @@
 # Data dictionary (Phase 1 generated data)
 | Dataset | Format | Columns | Planted dirty data |
 |---|---|---|---|
-| customers | CSV | customer_id, customer_name, email, city, created_at | city casing (delhi/DELHI/Delhi) |
+| customers | CSV | customer_id, customer_name, email, city, country, created_at | city casing (delhi/DELHI/Delhi) |
 | products | JSON array | product_id, product_name, category, price, active | — |
 | orders | MySQL `orders` | order_id, customer_id, product_id, quantity, order_amount, order_status, order_timestamp | duplicate order_id, NULL amount, bad dates, orphan customer/product IDs |
 | payments | CSV | payment_id, order_id, payment_method, payment_status, payment_amount, payment_timestamp | NULL amount, bad timestamp, orphan order_id |

@@ -1,5 +1,3 @@
-"use client";
-
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { NamedValue } from "@/lib/types";
 import { money, pct } from "@/lib/format";

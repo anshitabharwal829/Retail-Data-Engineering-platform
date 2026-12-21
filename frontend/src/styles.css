@@ -27,17 +27,17 @@ button, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.page { max-width: 1344px; margin: 0 auto; padding: 0 16px 24px; }
+.page { overflow-x: clip; max-width: 1344px; margin: 0 auto; padding: 0 16px 24px; }
 
 /* header */
-.header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0 14px; flex-wrap: wrap; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0 14px; flex-wrap: nowrap; }
 .header__brand { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .logo { width: 46px; height: 46px; flex: none; }
 .header__title {
   font-family: Impact, "Arial Black", "Segoe UI", sans-serif; font-weight: 900;
-  font-size: clamp(24px, 3.4vw, 40px); letter-spacing: 0.5px; text-transform: uppercase; line-height: 1.1;
+  font-size: clamp(20px, 2.6vw, 34px); letter-spacing: 0; white-space: nowrap; text-transform: uppercase; line-height: 1.1;
 }
-.header__filters { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; }
+.header__filters { display: flex; align-items: center; gap: 28px; flex: none; }
 .select { width: 190px; background: #14111f; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px 6px; }
 .select__label { display: block; font-size: 11px; color: var(--lilac); }
 .select__input { width: 100%; background: transparent; border: 0; padding: 0; appearance: none; cursor: pointer;
@@ -55,10 +55,10 @@ button, select { font: inherit; color: inherit; }
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap); }
 .stat { padding: 16px 18px 12px; min-height: 150px; display: flex; flex-direction: column; }
 .stat__top { display: flex; justify-content: space-between; gap: 8px; }
-.stat__label { font-size: 16px; font-weight: 400; }
+.stat__label { font-size: 16px; font-weight: 400; white-space: nowrap; }
 .stat__value { font-size: 24px; font-weight: 700; margin-top: 6px; }
-.stat__py { display: flex; flex-direction: column; align-items: flex-start; font-size: 13px; gap: 6px; margin-right: 18px; }
-.stat__py > span:first-child { margin-left: 28px; }
+.stat__py { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; gap: 6px; }
+.stat__py > span:first-child { margin-left: 0; white-space: nowrap; }
 .trend { font-size: 11px; font-weight: 600; white-space: nowrap; }
 .trend--up { color: var(--up); } .trend--down { color: var(--down); }
 .spark { height: 68px; margin: 6px -6px 0; flex: 1; min-width: 0; }
@@ -67,13 +67,13 @@ button, select { font: inherit; color: inherit; }
   grid-template-columns: 315fr 551fr 416fr;
   grid-template-areas: "cat month country" "cat dual country"; }
 .chart-card { display: flex; flex-direction: column; min-width: 0; }
-.card__head { display: flex; justify-content: space-between; align-items: center; padding: 18px 20px 6px; gap: 12px; }
+.card__head { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px 4px; gap: 12px; }
 .card__title { font-size: 12px; font-weight: 700; }
-.card__body { padding: 6px 14px 16px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.card__body { padding: 4px 14px 12px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .g-category { grid-area: cat; } .g-month { grid-area: month; } .g-country { grid-area: country; }
 .g-dual { grid-area: dual; display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-width: 0; }
 
-.hbars { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; height: 100%; padding: 4px 6px 8px 6px; }
+.hbars { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; height: 100%; padding: 8px 6px 4px 6px; }
 .hbars__row { display: grid; grid-template-columns: 74px 1fr 40px; align-items: center; gap: 4px; font-size: 11px; }
 .hbars__track { display: block; }
 .hbars__bar { display: block; height: 14px; border-radius: 999px; background: var(--purple); transition: width .4s ease; }
@@ -84,17 +84,17 @@ button, select { font: inherit; color: inherit; }
 .tabs__tab:first-child { border-left: 0; }
 .tabs__tab.is-on { color: var(--lilac); font-weight: 700; }
 .tabs__tab:hover { color: var(--lilac); }
-.month { height: 230px; }
+.month { flex: 1; min-height: 168px; }
 
 .donut { display: flex; flex-direction: column; align-items: center; height: 100%; }
-.donut__plot { width: 100%; height: 170px; }
+.donut__plot { width: 100%; height: 150px; }
 .legend { display: flex; gap: 14px; font-size: 11px; justify-content: center; flex-wrap: wrap; margin-top: 2px; }
 .legend li { display: flex; align-items: center; gap: 4px; }
 .legend__dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
 .country { display: flex; flex-direction: column; gap: 10px; height: 100%; }
-.country__globe { display: flex; justify-content: center; flex: 1; min-height: 240px; }
-.globe { width: min(100%, 300px); height: auto; }
+.country__globe { display: flex; justify-content: center; align-items: center; flex: 1; min-height: 190px; }
+.globe { width: 100%; max-width: 250px; height: auto; max-height: 100%; }
 
 .table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .table th { font-weight: 400; text-align: left; padding: 6px 6px; color: #fff; }
@@ -121,11 +121,17 @@ button, select { font: inherit; color: inherit; }
 
 /* responsive */
 @media (max-width: 1100px) {
-  .kpis { grid-template-columns: repeat(2, 1fr); }
-  .grid { grid-template-columns: 1fr 1fr; grid-template-areas: "month month" "cat country" "dual dual"; }
+  .header { flex-wrap: wrap; }
+  .header__title { white-space: normal; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "month month" "cat country" "dual dual"; }
 }
 @media (max-width: 700px) {
-  .kpis, .grid { grid-template-columns: 1fr; }
+  .kpis, .grid { grid-template-columns: minmax(0, 1fr); }
+  .header__filters { flex-wrap: wrap; }
+  .select { width: 100%; }
+  .stat__py { margin-right: 0; }
+  .stat__py > span:first-child { margin-left: 0; }
   .grid { grid-template-areas: none; }
   .grid > * { grid-area: auto !important; }
   .g-dual { grid-template-columns: 1fr; }
