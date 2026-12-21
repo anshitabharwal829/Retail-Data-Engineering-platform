@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# generated data
+datasets/*/*.csv
+datasets/*/*.json
+datasets/*/*.jsonl
+datasets/mysql_seed.sql
+data_out/
+sftp_data/
+datasets/website-events/live_events.jsonl

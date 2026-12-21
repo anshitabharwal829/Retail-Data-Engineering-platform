@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Retail Demo Store{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head><body>
+<header class="top"><div class="wrap bar">
+  <a class="brand" href="{{ url_for('index') }}">Retail<span>Demo</span></a>
+  <form class="search" action="{{ url_for('index') }}" method="get">
+    <input name="q" value="{{ q|default('') }}" placeholder="Search products" aria-label="Search products" maxlength="80">
+    <button>Search</button>
+  </form>
+  <a class="cart" href="{{ url_for('cart') }}">Cart <b>{{ cart_count }}</b></a>
+</div></header>
+<main class="wrap">
+  {% for cat, msg in get_flashed_messages(with_categories=true) %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="wrap foot">Demo store with fictional products. Orders are stored locally for the data-engineering project. No real payments.</footer>
+</body></html>
