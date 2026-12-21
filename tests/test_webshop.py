@@ -94,3 +94,27 @@ def test_quantity_and_stock_limits(shop):
     t = token(c)
     c.post("/cart/add", data={"csrf": t, "product_id": p["product_id"], "quantity": 99})
     assert "Your cart is empty" in c.get("/cart").get_data(as_text=True)
+
+
+def test_session_secret_is_stable_and_required_in_production(tmp_path, monkeypatch):
+    from ingestion.common import ConfigError
+    from webshop.app import _secret_key
+    monkeypatch.delenv("WEB_SECRET_KEY", raising=False)
+    monkeypatch.setenv("WEB_SECRET_FILE", str(tmp_path / "k"))
+    first = _secret_key()
+    assert len(first) == 64 and _secret_key() == first  # same value after a "restart"
+    monkeypatch.setenv("SITE_ENV", "production")
+    with pytest.raises(ConfigError):
+        _secret_key()
+    monkeypatch.setenv("WEB_SECRET_KEY", "x" * 40)
+    assert _secret_key() == "x" * 40
+
+
+def test_secure_cookie_in_production(tmp_path, monkeypatch, shop):
+    monkeypatch.setenv("SITE_ENV", "production")
+    monkeypatch.setenv("WEB_SECRET_KEY", "y" * 40)
+    app, d = shop
+    from webshop.app import create_app as mk
+    prod = mk({"PRODUCTS_FILE": str(d / "d/products/products.json"), "INVENTORY_FILE": str(d / "d/inventory/inventory.csv"),
+               "EVENTS_FILE": str(d / "e.jsonl"), "SQLITE_PATH": str(d / "p.db"), "TESTING": True})
+    assert prod.config["SESSION_COOKIE_SECURE"] is True

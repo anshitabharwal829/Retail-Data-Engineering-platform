@@ -18,6 +18,25 @@ METHODS = ["CARD", "UPI", "NETBANKING", "COD", "WALLET"]
 MAX_QTY = 10
 
 
+def _secret_key() -> str:
+    """Stable session secret so restarts don't log shoppers out.
+
+    Production: WEB_SECRET_KEY is required. Development: generated once and kept in data_out/.session_key."""
+    key = os.getenv("WEB_SECRET_KEY", "")
+    if key and key != "change_me_long_random":
+        return key
+    if os.getenv("SITE_ENV", "development").lower() == "production":
+        raise ConfigError("WEB_SECRET_KEY must be set to a long random value when SITE_ENV=production "
+                          "(generate one with: python -c \"import secrets; print(secrets.token_hex(32))\")")
+    path = Path(os.getenv("WEB_SECRET_FILE", "data_out/.session_key"))
+    if path.is_file():
+        return path.read_text().strip()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(secrets.token_hex(32))
+    path.chmod(0o600)
+    return path.read_text().strip()
+
+
 def create_app(config: dict[str, Any] | None = None) -> Flask:
     load_env()
     cfg = {
@@ -27,13 +46,14 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         "STORE_BACKEND": os.getenv("STORE_BACKEND", "sqlite"),
         "SQLITE_PATH": os.getenv("WEBSHOP_SQLITE", "data_out/webshop.db"),
         "PAYMENT_FAIL_RATE": float(os.getenv("PAYMENT_FAIL_RATE", "0.1")),
-        "SECRET_KEY": os.getenv("WEB_SECRET_KEY") or secrets.token_hex(32),
-    }
+            }
     cfg.update(config or {})
+    cfg.setdefault("SECRET_KEY", _secret_key())
     app = Flask(__name__)
     app.config["SECRET_KEY"] = cfg["SECRET_KEY"]
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = os.getenv("SITE_ENV", "development").lower() == "production"
 
     catalog = Catalog(Path(cfg["PRODUCTS_FILE"]), Path(cfg["INVENTORY_FILE"]))
     store = OrderStore(cfg["STORE_BACKEND"], cfg["SQLITE_PATH"])
