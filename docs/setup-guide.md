@@ -50,7 +50,7 @@ Tests use mocks for MySQL and SFTP and a real in-process mock API.
 ## 8. Storefront (live data source)
 ```bash
 python -m datasets.generate_data     # catalog + stock come from the generated files
-python -m webshop.app                # http://127.0.0.1:8011
+python -m webshop.app                # standalone: http://127.0.0.1:8011 (the full site serves it at /store/, see section 9)
 ```
 Browse, search, filter, add to cart and check out (payment is simulated; ~10% fail). Each checkout writes:
 - `orders` (one row per cart line, IDs from 1,000,001), `customers_web`, `payments_web` into SQLite (`data_out/webshop.db`), or MySQL with `STORE_BACKEND=mysql` (same DB as section 5; then `ingestion.mysql_extractor` picks the web orders up too).
@@ -59,11 +59,10 @@ Browse, search, filter, add to cart and check out (payment is simulated; ~10% fa
 ## 9. Analytics dashboard (Python API + React)
 ```bash
 python -m datasets.generate_data --years 3 --start-year 2024   # data must span several years
-uvicorn backend.main:app --port 8013                           # API: /api/filters, /api/dashboard?year=2025&country=India
-cd frontend && npm install && npm run dev                      # http://localhost:5173 (proxies /api to :8013)
+./run.sh                                                       # ONE port: http://localhost:8013
 ```
-Set `VITE_BACKEND_URL` if the API runs elsewhere. If the backend is stopped, every card shows an error with a Retry button.
+Everything is served by the FastAPI app on that port: `/` React home page, `/dashboard` analytics, `/how-it-works` (React, built into `frontend/dist`), `/store/` Flask storefront, `/docs` Swagger, `/api/*` analytics API. `run.sh` rebuilds the frontend when its sources change. Hot-reload development: `cd frontend && npm run dev` (port 5173, proxies to 8013; set `VITE_BACKEND_URL` if the site runs elsewhere). If the backend is stopped, every card shows an error with a Retry button.
 
 Revenue rules used by the dashboard: orders with status PLACED/SHIPPED/DELIVERED only; the first row per `order_id` is kept; rows with a bad timestamp, NULL/negative amount, non-positive quantity or an unknown customer/product are dropped and counted in the API's `quality` field. Customer segments are by lifetime spend (top 15% High-Value, next 35% Mid-Value, rest Low-Value).
 
-Ports: storefront 8011, mock products API 8012, dashboard API 8013, React dev server 5173.
+Ports: the whole site 8013 (SITE_PORT). Only the mock products API (8012) and the optional dev server (5173) are separate.
