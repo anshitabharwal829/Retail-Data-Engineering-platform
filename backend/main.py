@@ -260,4 +260,15 @@ def _mount_site(app: FastAPI) -> None:
         log.warning("frontend build not found at %s; run: cd frontend && npm run build", dist)
 
 
-app = create_app(mount_site=True)
+_site: FastAPI | None = None
+
+
+def __getattr__(name: str) -> FastAPI:
+    """`uvicorn backend.main:app` builds the full site lazily, so merely importing this module
+    (tests, tooling, a fresh checkout without datasets) never needs the dataset files."""
+    global _site
+    if name == "app":
+        if _site is None:
+            _site = create_app(mount_site=True)
+        return _site
+    raise AttributeError(name)
