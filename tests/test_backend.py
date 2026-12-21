@@ -79,7 +79,33 @@ def test_api_errors(client):
     assert client.get("/api/dashboard", params={"year": 2010}).status_code == 404
     assert client.get("/api/dashboard", params={"year": 2025, "country": "Atlantis"}).status_code == 404
     assert client.get("/api/dashboard").status_code == 422
-    assert client.get("/api/health").json() == {"status": "ok"}
+    h = client.get("/api/health").json()
+    assert h["status"] == "ok" and h["datasets_ok"] is True and h["missing"] == []
+
+
+def test_ready_is_503_when_datasets_missing(tmp_path):
+    c = TestClient(create_app(tmp_path))
+    assert c.get("/api/ready").status_code == 503
+    h = c.get("/api/health")  # liveness stays 200 but reports degraded
+    assert h.status_code == 200 and h.json()["status"] == "degraded" and h.json()["missing"]
+
+
+def test_security_headers_and_request_id(client):
+    r = client.get("/api/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert "script-src 'self';" in r.headers["content-security-policy"]
+    assert len(r.headers["x-request-id"]) == 12
+    assert "strict-transport-security" not in r.headers  # dev: no HSTS over plain http
+
+
+def test_docs_get_relaxed_csp_and_hsts_in_production(client, monkeypatch):
+    assert "cdn.jsdelivr.net" in client.get("/docs").headers["content-security-policy"]
+    monkeypatch.setenv("SITE_ENV", "production")
+    c = TestClient(create_app(Path(".")))
+    assert "max-age=" in c.get("/api/health").headers["strict-transport-security"]
 
 
 def test_api_missing_data_is_503(tmp_path):
