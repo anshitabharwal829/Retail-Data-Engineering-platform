@@ -1,0 +1,35 @@
+/* Shared site shell (header, footer, buttons). Used by BOTH the React site and the Flask store. */
+:root { --text:#fff; --muted:#a8a3bd; --purple:#8b2fe0; --deep:#4a1a8a; --lilac:#dba8e8; --mauve:#7a5a8c; --line:rgba(255,255,255,.08); --card:#1c1a2b; --radius:16px; --gap:16px; }
+/* ---- site shell ---- */
+.btn-solid, .btn-ghost { display: inline-block; padding: 9px 18px; border-radius: 999px; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid transparent; }
+.btn-solid { background: var(--purple); color: #fff; }
+.btn-solid:hover { filter: brightness(1.12); }
+.btn-ghost { border-color: var(--mauve); color: var(--text); background: transparent; }
+.btn-ghost:hover { background: var(--card); }
+.btn-lg { padding: 13px 26px; font-size: 16px; }
+.sh { position: sticky; top: 0; z-index: 10; background: rgba(13, 11, 20, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.sh__in { max-width: 1344px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 24px; }
+.sh__brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-size: 20px; font-weight: 700; }
+.sh__brand b { color: var(--lilac); }
+.sh__logo { width: 32px; height: 32px; }
+.sh__nav { display: flex; gap: 4px; flex: 1; }
+.sh__nav a { padding: 7px 14px; border-radius: 999px; color: var(--muted); text-decoration: none; }
+.sh__nav a:hover { color: var(--text); background: var(--card); }
+.sh__nav a[aria-current="page"] { color: var(--text); background: var(--deep); }
+.sh__actions { display: flex; align-items: center; gap: 14px; }
+.sh__cart { color: var(--muted); text-decoration: none; }
+.sh__cart:hover { color: var(--text); }
+.sf { margin-top: 72px; border-top: 1px solid var(--line); background: #0a0810; }
+.sf__in { max-width: 1344px; margin: 0 auto; padding: 36px 16px 12px; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 24px; }
+.sf h4 { color: var(--text); margin-bottom: 10px; }
+.sf a { display: block; color: var(--muted); text-decoration: none; padding: 3px 0; }
+.sf a:hover { color: var(--text); }
+.sf__about p { color: var(--muted); margin-top: 8px; max-width: 360px; line-height: 1.5; }
+.sf__legal { max-width: 1344px; margin: 0 auto; padding: 16px; color: var(--mauve); font-size: 12px; }
+.sh__cart b { background: var(--purple); color: #fff; border-radius: 99px; padding: 1px 8px; font-size: 12px; margin-left: 4px; }
+.shell-page { max-width: 1344px; margin: 0 auto; padding: 0 16px 24px; }
+@media (max-width: 860px) {
+  .sh__nav { display: none; }
+  .sh__actions { margin-left: auto; }
+  .sf__in { grid-template-columns: 1fr 1fr; }
+}
