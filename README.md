@@ -19,6 +19,8 @@ All data is fictional. Never commit `.env`.
 - `frontend/` is a React + TypeScript (Vite) app that calls it.
 ```bash
 python -m datasets.generate_data                    # once
-uvicorn backend.main:app --port 8013                # terminal 1
-cd frontend && npm install && npm run dev           # terminal 2 -> http://localhost:5173
+./run.sh                                            # builds the UI if needed, serves everything on ONE port
 ```
+Open **http://localhost:8013** (`SITE_PORT=9000 ./run.sh` to change it):
+`/` home · `/dashboard` analytics · `/how-it-works` · `/store/` storefront · `/docs` Swagger · `/api/*` API.
+Frontend development with hot reload (optional): `cd frontend && npm run dev` (port 5173, proxies to 8013).
