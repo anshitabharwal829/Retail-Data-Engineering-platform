@@ -65,7 +65,7 @@ def _ts(rng: random.Random, start: datetime, days: int = 330) -> datetime:
     return start + timedelta(seconds=rng.randint(0, days * 86400))
 
 
-def _span_ts(rng: random.Random, cfg: "GenConfig") -> datetime:
+def _span_ts(rng: random.Random, cfg: GenConfig) -> datetime:
     """Random timestamp spread across cfg.years calendar years from Jan 1 of start_year."""
     start = datetime(cfg.start_year, 1, 1)
     end = datetime(cfg.start_year + cfg.years, 1, 1) - timedelta(seconds=1)

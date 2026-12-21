@@ -8,10 +8,12 @@ class FakeSFTP:
         self.store = {}
 
     def put(self, local, remote):
-        self.store[remote] = open(local, "rb").read()
+        with open(local, "rb") as f:
+            self.store[remote] = f.read()
 
     def get(self, remote, local):
-        open(local, "wb").write(self.store[remote])
+        with open(local, "wb") as f:
+            f.write(self.store[remote])
 
 
 def test_upload_download_roundtrip(tmp_path):
