@@ -72,7 +72,8 @@ def test_api_filters_and_dashboard(client):
     assert [k["key"] for k in body["kpis"]] == ["sales", "quantity", "orders", "aov"]
     assert len(body["months"]) == 12 and len(body["countries"]) <= 5
     assert body["quality"]["valid_orders"] > 0
-    assert client.get("/api/dashboard", params={"year": 2025, "country": "India"}).json()["countries"][0]["share"] == 100
+    india = client.get("/api/dashboard", params={"year": 2025, "country": "India"}).json()
+    assert india["countries"][0]["share"] == 100
 
 
 def test_api_errors(client):

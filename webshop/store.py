@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import csv
 import json
-import os
 import random
 import sqlite3
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from ingestion.common import get_logger, require_env
 
@@ -44,7 +44,7 @@ WEB_CUSTOMER_ID_BASE = 100_000  # keeps web customers clear of generated IDs (1.
 
 
 def now_utc() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class Catalog:
@@ -143,7 +143,8 @@ class OrderStore:
                 customer_id = row[0]
             else:
                 if self.backend == "sqlite":
-                    cur.execute("SELECT COALESCE(MAX(customer_id), %d) + 1 FROM customers_web" % WEB_CUSTOMER_ID_BASE)
+                    cur.execute(
+                        f"SELECT COALESCE(MAX(customer_id), {int(WEB_CUSTOMER_ID_BASE)}) + 1 FROM customers_web")
                     customer_id = cur.fetchone()[0]
                     cur.execute(f"INSERT INTO customers_web VALUES ({','.join([ph]*5)})",
                                 (customer_id, name, email, city, ts))

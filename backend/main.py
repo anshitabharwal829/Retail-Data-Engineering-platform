@@ -13,7 +13,6 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-
 from pydantic import BaseModel, Field
 
 from backend import analytics
@@ -121,7 +120,8 @@ class Dashboard(BaseModel):
     segments: list[NamedValue] = Field(description="Sales by customer segment")
     quarters: list[NamedValue] = Field(description="Sales per quarter Q1-Q4")
     countries: list[CountrySales] = Field(description="Top 5 countries by sales")
-    quality: dict[str, int] = Field(default_factory=dict, description="Counts of records dropped/fixed while preparing orders")
+    quality: dict[str, int] = Field(default_factory=dict,
+                                    description="Counts of records dropped/fixed while preparing orders")
 
 
 DESCRIPTION = """
@@ -172,13 +172,15 @@ def create_app(datasets_dir: Path | None = None, mount_site: bool = False) -> Fa
         missing = [str(p) for p in store._files.values() if not p.is_file()]
         return not missing, missing
 
-    @app.get("/api/health", response_model=Health, tags=["1. System"], summary="Liveness check (always 200 while the process is up)")
+    @app.get("/api/health", response_model=Health, tags=["1. System"],
+             summary="Liveness check (always 200 while the process is up)")
     def health() -> dict[str, Any]:
         ok, missing = dataset_state()
         return {"status": "ok" if ok else "degraded", "version": VERSION,
                 "uptime_seconds": round(time.monotonic() - started, 1), "datasets_ok": ok, "missing": missing}
 
-    @app.get("/api/ready", response_model=Health, tags=["1. System"], summary="Readiness check (503 if datasets are missing)",
+    @app.get("/api/ready", response_model=Health, tags=["1. System"],
+             summary="Readiness check (503 if datasets are missing)",
              responses={503: {"description": "Dataset files missing"}})
     def ready() -> dict[str, Any]:
         ok, missing = dataset_state()
@@ -186,7 +188,8 @@ def create_app(datasets_dir: Path | None = None, mount_site: bool = False) -> Fa
             raise HTTPException(status_code=503, detail=f"Missing dataset files: {', '.join(missing)}")
         return health()
 
-    @app.get("/api/site", response_model=SiteInfo, tags=["0. Site"], summary="Home page content (stats + featured products)",
+    @app.get("/api/site", response_model=SiteInfo, tags=["0. Site"],
+             summary="Home page content (stats + featured products)",
              responses={503: {"description": "Dataset files missing"}})
     def site() -> dict[str, Any]:
         orders, _ = load()
@@ -214,7 +217,7 @@ def create_app(datasets_dir: Path | None = None, mount_site: bool = False) -> Fa
                         503: {"description": "Dataset files missing"}})
     def dashboard(
         year: int = Query(..., ge=1990, le=2100, description="Year from /api/filters", examples=[2024]),
-        country: str | None = Query(None, max_length=60, description="Country from /api/filters; omit or 'All' for all"),
+        country: str | None = Query(None, max_length=60, description="Country from /api/filters; omit or 'All'"),
     ) -> dict[str, Any]:
         orders, quality = load()
         avail = analytics.available(orders)

@@ -115,6 +115,7 @@ def test_secure_cookie_in_production(tmp_path, monkeypatch, shop):
     monkeypatch.setenv("WEB_SECRET_KEY", "y" * 40)
     app, d = shop
     from webshop.app import create_app as mk
-    prod = mk({"PRODUCTS_FILE": str(d / "d/products/products.json"), "INVENTORY_FILE": str(d / "d/inventory/inventory.csv"),
+    prod = mk({"PRODUCTS_FILE": str(d / "d/products/products.json"),
+               "INVENTORY_FILE": str(d / "d/inventory/inventory.csv"),
                "EVENTS_FILE": str(d / "e.jsonl"), "SQLITE_PATH": str(d / "p.db"), "TESTING": True})
     assert prod.config["SESSION_COOKIE_SECURE"] is True
