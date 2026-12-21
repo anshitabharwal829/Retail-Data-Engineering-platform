@@ -13,3 +13,5 @@ sftp_data/
 datasets/website-events/live_events.jsonl
 frontend/node_modules/
 frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
