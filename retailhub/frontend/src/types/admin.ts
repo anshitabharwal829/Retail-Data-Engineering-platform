@@ -193,6 +193,32 @@ export interface Dashboard {
   recent_orders: { order_number: string; customer_name: string; status: string; payment_status: string; total_amount: string; created_at: string }[];
 }
 
+export interface TopQuery {
+  query: string;
+  searches: number;
+  avg_results: number;
+  clicks: number;
+  click_through_rate: number | null;
+}
+
+export interface ZeroResultQuery {
+  query: string;
+  searches: number;
+  last_searched: string;
+}
+
+export interface SearchAnalytics {
+  searches: number;
+  sessions: number;
+  zero_results: number;
+  zero_result_rate: number | null;
+  click_through_rate: number | null;
+  purchased: number;
+  search_to_purchase_rate: number | null;
+  top_queries: TopQuery[];
+  zero_result_queries: ZeroResultQuery[];
+}
+
 export interface Analytics {
   date_from: string;
   date_to: string;
@@ -202,8 +228,17 @@ export interface Analytics {
   sales_by_payment_method: { method: string; orders: number; revenue: string }[];
   top_products: TopProduct[];
   customer_cohorts: { month: string; customers: number; ordered: number; share_ordered: number }[];
-  cart_outcomes: { active: number; converted: number; abandoned: number; merged: number; abandonment_rate: number | null };
+  cart_outcomes: {
+    active: number;
+    converted: number;
+    abandoned: number;
+    merged: number;
+    /** Abandoned, came back and then became an order (counted in converted too). */
+    recovered: number;
+    abandonment_rate: number | null;
+  };
   coupons: { code: string; orders: number; discount_given: string; revenue: string }[];
+  search: SearchAnalytics;
 }
 
 export interface ExportTable {

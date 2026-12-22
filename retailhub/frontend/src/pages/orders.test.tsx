@@ -42,6 +42,7 @@ beforeEach(() => {
     throw Object.assign(new Error(url), { isAxiosError: true, response: { status: 404 } });
   }) as unknown as typeof api.get);
   vi.spyOn(api, "post").mockImplementation((async (url: string, body: unknown) => {
+    if (url.startsWith("/events/")) return { data: { id: 1 } }; // page-view tracking
     calls.push({ method: "post", url, body });
     if (url.endsWith("/cancel")) return { data: { ...order, status: "cancelled", can_cancel: false, history: [...order.history.slice(0, 2), { from_status: "confirmed", to_status: "cancelled", notes: "changed my mind", created_at: "2026-12-22T05:00:00Z" }] } };
     if (url.endsWith("/bulk-status")) return { data: { results: [{ order_number: "RH-1", ok: true, error: null }, { order_number: "RH-2", ok: false, error: "An order that is delivered cannot become shipped." }] } };

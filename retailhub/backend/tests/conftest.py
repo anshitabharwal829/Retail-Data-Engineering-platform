@@ -11,6 +11,7 @@ os.environ["COOKIE_SECURE"] = "false"
 os.environ["DEV_MODE"] = "true"
 os.environ["MEILI_INDEX"] = "products_test"
 os.environ["UPI_DELAY_SECONDS"] = "0"
+os.environ["ABANDONED_CART_SWEEP"] = "false"
 
 import pytest
 from alembic import command

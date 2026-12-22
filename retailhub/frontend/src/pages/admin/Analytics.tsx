@@ -1,4 +1,4 @@
-import { IndianRupee, Receipt, ShoppingBag, ShoppingCart } from "lucide-react";
+import { IndianRupee, MousePointerClick, Receipt, SearchX, ShoppingBag, ShoppingCart, Search as SearchIcon, Target } from "lucide-react";
 import { type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 
@@ -9,8 +9,9 @@ import { FormError } from "@/components/layout/FormField";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
-import { formatINR } from "@/lib/format";
+import { formatINR, formatIST } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { SearchAnalytics } from "@/types/admin";
 
 const METHOD_LABELS: Record<string, string> = { cod: "Cash on delivery", upi: "UPI", card_mock: "Card", wallet_mock: "Wallet" };
 
@@ -52,7 +53,7 @@ export default function AdminAnalytics() {
   return (
     <section>
       <h1 className="mb-1 text-3xl font-bold">Analytics</h1>
-      <p className="mb-6 text-sm text-muted-foreground">Days are IST days. Revenue leaves out cancelled and refunded orders. Search analysis arrives with event tracking (phase A7).</p>
+      <p className="mb-6 text-sm text-muted-foreground">Days are IST days. Revenue leaves out cancelled and refunded orders.</p>
 
       {/* Filters: one row, above every chart */}
       <div className="mb-6 flex flex-wrap items-end gap-3 rounded-2xl border border-border/70 bg-white p-4 shadow-card">
@@ -163,6 +164,7 @@ export default function AdminAnalytics() {
                     ["Abandoned", cart.abandoned, "text-danger"],
                     ["Still open", cart.active, "text-ink"],
                     ["Merged at sign-in", cart.merged, "text-muted-foreground"],
+                    ["Recovered (abandoned, then ordered)", cart.recovered, "text-brand-800"],
                   ].map(([label, value, tone]) => (
                     <div key={label as string} className="rounded-xl bg-slate-50 p-3">
                       <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -171,9 +173,11 @@ export default function AdminAnalytics() {
                   ))}
                 </dl>
               )}
-              <p className="mt-3 text-xs text-muted-foreground">Abandonment rate = abandoned ÷ (abandoned + became an order). A cart counts as abandoned after 24 hours without an order.</p>
+              <p className="mt-3 text-xs text-muted-foreground">Abandonment rate = abandoned ÷ (abandoned + became an order). A cart is marked abandoned after 30 minutes without a change; if its owner comes back and orders, it counts as recovered.</p>
             </ChartCard>
           </div>
+
+          <SearchSection search={a.search} />
 
           <ChartCard title="Coupons used" description="Orders in this period that kept their coupon">
             {a.coupons.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No coupons used in this period.</p> : (
@@ -197,5 +201,67 @@ export default function AdminAnalytics() {
         </div>
       )}
     </section>
+  );
+}
+
+const percent = (value: number | null) => (value == null ? "—" : `${value}%`);
+
+function SearchSection({ search }: { search: SearchAnalytics }) {
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile label="Searches" icon={SearchIcon} value={search.searches.toLocaleString("en-IN")} />
+        <StatTile label="No results" icon={SearchX} value={percent(search.zero_result_rate)} />
+        <StatTile label="Click-through" icon={MousePointerClick} value={percent(search.click_through_rate)} />
+        <StatTile label="Search to purchase" icon={Target} value={percent(search.search_to_purchase_rate)} />
+      </div>
+      <p className="-mt-3 text-xs text-muted-foreground">
+        Click-through = searches with a result opened ÷ searches that found something. Search to purchase = searches whose opened
+        product the same signed-in shopper ordered within 24 hours ÷ all searches. Queries are grouped ignoring case and spaces.
+      </p>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <ChartCard title="Top searches" description="Most frequent queries in this period">
+          {search.top_queries.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No searches in this period.</p> : (
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr><th className="py-2">Query</th><th className="py-2 text-right">Searches</th><th className="py-2 text-right">Avg results</th><th className="py-2 text-right">Click-through</th></tr>
+                </thead>
+                <tbody>
+                  {search.top_queries.map((q) => (
+                    <tr key={q.query} className="border-t border-border">
+                      <td className="py-2 font-medium">{q.query}</td>
+                      <td className="py-2 text-right tabular-nums">{q.searches}</td>
+                      <td className="py-2 text-right tabular-nums">{q.avg_results}</td>
+                      <td className="py-2 text-right tabular-nums">{percent(q.click_through_rate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </ChartCard>
+        <ChartCard title="Searches with no results" description="What shoppers want that the catalog does not have">
+          {search.zero_result_queries.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">Every search found something.</p> : (
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr><th className="py-2">Query</th><th className="py-2 text-right">Searches</th><th className="py-2 text-right">Last searched</th></tr>
+                </thead>
+                <tbody>
+                  {search.zero_result_queries.map((q) => (
+                    <tr key={q.query} className="border-t border-border">
+                      <td className="py-2 font-medium">{q.query}</td>
+                      <td className="py-2 text-right tabular-nums">{q.searches}</td>
+                      <td className="py-2 text-right text-muted-foreground">{formatIST(q.last_searched)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </ChartCard>
+      </div>
+    </>
   );
 }

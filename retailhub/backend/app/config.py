@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     meili_index: str = "products"
     seed_dir: str = "/seed"
     upi_delay_seconds: float = 2.0  # the mock UPI app "waits for approval"
+    abandoned_cart_sweep: bool = True  # tests turn the background sweep off
 
     @property
     def database_url(self) -> URL:

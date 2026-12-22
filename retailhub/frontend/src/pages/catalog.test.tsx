@@ -39,6 +39,8 @@ function mockApi(routes: Record<string, (params?: URLSearchParams) => unknown>) 
     return { data: handler(config?.params as URLSearchParams | undefined) };
   };
   vi.spyOn(api, "get").mockImplementation(fake as unknown as typeof api.get);
+  // page-view tracking and search clicks
+  vi.spyOn(api, "post").mockResolvedValue({ data: { id: 1 } });
 }
 
 function renderAt(path: string) {

@@ -1,5 +1,4 @@
 import logging
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from sqlalchemy import select
@@ -19,6 +18,7 @@ from app.schemas.auth import (
     UserOut,
 )
 from app.services import security, sessions
+from app.utils.time import utc_now
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 logger = logging.getLogger("uvicorn.error")
@@ -75,7 +75,7 @@ async def login(
     valid = security.verify_password(body.password, user.password_hash if user else None)
     if not valid or not user.is_active:
         raise HTTPException(401, "Wrong email or password")
-    user.last_login_at = datetime.now(UTC).replace(tzinfo=None)
+    user.last_login_at = utc_now()
     await session.commit()
     await session.refresh(user)
     return await start_session(response, user)

@@ -6,12 +6,19 @@ import { ProductCard } from "./ProductCard";
 
 const GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4";
 
-export function ProductGrid({ products, className }: { products: ProductSummary[]; className?: string }) {
+interface ProductGridProps {
+  products: ProductSummary[];
+  className?: string;
+  /** Called when a card is opened (search pages report the click). */
+  onOpen?: (product: ProductSummary) => void;
+}
+
+export function ProductGrid({ products, className, onOpen }: ProductGridProps) {
   return (
     <ul className={cn(GRID, className)}>
       {products.map((product) => (
         <li key={product.id} className="rounded-2xl has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 has-[:focus-visible]:ring-offset-2">
-          <ProductCard product={product} />
+          <ProductCard product={product} onOpen={onOpen} />
         </li>
       ))}
     </ul>

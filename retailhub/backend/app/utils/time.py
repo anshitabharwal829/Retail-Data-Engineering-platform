@@ -1,10 +1,32 @@
 """The database stores naive UTC; people in India think in IST calendar days."""
 
-from datetime import date, datetime, timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, text
 
 IST = timedelta(hours=5, minutes=30)
+
+# The traffic simulator replays past days: while it runs, "now" is the simulated time.
+# MySQL's own clock is moved with SET @@session.timestamp (see commands/simulator).
+_simulated_now: ContextVar[datetime | None] = ContextVar("simulated_now", default=None)
+
+
+def utc_now() -> datetime:
+    """Naive UTC, matching how DATETIME columns are stored. The only clock the app reads."""
+    return _simulated_now.get() or datetime.now(UTC).replace(tzinfo=None)
+
+
+@contextmanager
+def clock_at(moment: datetime) -> Iterator[None]:
+    """Make utc_now() return `moment` (naive UTC) inside the block."""
+    token = _simulated_now.set(moment)
+    try:
+        yield
+    finally:
+        _simulated_now.reset(token)
 
 
 def ist_day_start_utc(day: date) -> datetime:

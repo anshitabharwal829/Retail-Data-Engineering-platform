@@ -2,6 +2,7 @@
 
 import secrets
 from dataclasses import dataclass
+from datetime import timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -21,11 +22,12 @@ from app.models import (
     ProductVariant,
     User,
 )
-from app.services import pricing
+from app.services import abandoned_carts, pricing
 from app.services.catalog import active_categories
 from app.services.quote import Line, Quote, build_quote
 
 MAX_PER_ITEM = 10
+REVIVE_WITHIN = timedelta(days=30)  # older abandoned carts stay abandoned
 
 
 class CartError(Exception):
@@ -37,10 +39,22 @@ class CartError(Exception):
 # ---------- finding and creating carts ----------
 
 
-async def find_active(session: AsyncSession, *, user_id=None, token=None) -> Cart | None:
+async def find_active(session: AsyncSession, *, user_id=None, token=None, revive: bool = True) -> Cart | None:
+    """The owner's active cart. If they have none but recently abandoned one, it comes back."""
     query = select(Cart).where(Cart.status == CartStatus.ACTIVE)
     query = query.where(Cart.user_id == user_id) if user_id else query.where(Cart.session_id == token)
-    return await session.scalar(query)
+    cart = await session.scalar(query)
+    if cart is not None or not revive or not (user_id or token):
+        return cart
+    old = await abandoned_carts.latest_abandoned(session, user_id=user_id, token=token)
+    if old is None or old.abandoned_at is None or old.abandoned_at < pricing.utc_now() - REVIVE_WITHIN:
+        return None
+    try:
+        async with session.begin_nested():
+            old.status = CartStatus.ACTIVE  # abandoned_at stays: this is now a recovered cart
+        return old
+    except IntegrityError:  # a parallel request created an active cart first
+        return await session.scalar(query)
 
 
 async def _create(session: AsyncSession, **owner) -> Cart:

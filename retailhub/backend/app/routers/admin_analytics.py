@@ -50,6 +50,7 @@ async def all_analytics(session: Session, _: Admin, date_from: date | None = Non
         customer_cohorts=await analytics.customer_cohorts(session),
         cart_outcomes=await analytics.cart_outcomes(session, start, end),
         coupons=await analytics.coupon_report(session, start, end),
+        search=await analytics.search_report(session, start, end),
     )
 
 
@@ -60,12 +61,13 @@ REPORTS = {
     "top_products": analytics.top_products,
     "cart_outcomes": analytics.cart_outcomes,
     "coupons": analytics.coupon_report,
+    "search": analytics.search_report,
 }
 
 
 @router.get("/analytics/{report_type}")
 async def one_report(
-    report_type: Literal["sales_by_day", "sales_by_category", "sales_by_payment_method", "top_products", "cart_outcomes", "coupons", "customer_cohorts"],
+    report_type: Literal["sales_by_day", "sales_by_category", "sales_by_payment_method", "top_products", "cart_outcomes", "coupons", "search", "customer_cohorts"],
     session: Session,
     _: Admin,
     date_from: date | None = None,

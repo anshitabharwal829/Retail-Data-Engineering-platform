@@ -101,12 +101,27 @@ Log in as `admin@example.com` and open http://localhost:5173/admin.
 | Products | Search and filter; create and edit products with variants and images; restock or correct stock (logged in `inventory_logs`); CSV export and import (check the file first, then import; all or nothing) |
 | Customers | Search, sort by spend or orders; detail page with orders, reviews and an activity timeline; deactivate (signs them out everywhere) or reactivate |
 | Coupons | Create and edit (codes are never deleted, switch them off); uses, discount given and revenue per coupon |
-| Analytics | For any IST date range up to a year: sales by day, category and payment method, top products, customer cohorts, cart outcomes and coupons |
+| Analytics | For any IST date range up to a year: sales by day, category and payment method, top products, customer cohorts, cart outcomes (including recovered carts), coupons, and search: top queries, searches with no results, click-through and search-to-purchase |
 | Reports | Download any table as CSV, optionally for a date range on `created_at` or `updated_at` (password hashes are never exported) |
 
-Revenue everywhere leaves out cancelled and refunded orders. A cart counts as
-abandoned once it has been left untouched for 24 hours. Search analysis comes in
-phase A7, with event tracking.
+Revenue everywhere leaves out cancelled and refunded orders. A cart is marked
+abandoned after 30 minutes without a change (a background task in the API checks
+every minute).
+
+### Traffic simulator
+
+The storefront records every page view and search (see
+[docs/DATABASE.md](docs/DATABASE.md#event-tracking-phase-a7)). To fill the shop with
+three months of realistic, deliberately messy history, run:
+
+```bash
+docker compose exec backend python -m commands.simulate_traffic --days 90 --users 500 --orders-per-day 50-200
+```
+
+It takes about an hour at these sizes and runs once per database (`--force` adds another run).
+Every simulated shopper can log in with `SEED_PASSWORD`. A legacy order CSV with mixed
+date formats is written to `backend/exports/`. What it creates, and the mess it adds on
+purpose, is described in [docs/SIMULATOR.md](docs/SIMULATOR.md).
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.

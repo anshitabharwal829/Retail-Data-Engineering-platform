@@ -42,6 +42,7 @@ beforeEach(() => {
     return { data: data[url] };
   }) as unknown as typeof api.get);
   vi.spyOn(api, "post").mockImplementation((async (url: string, body: Record<string, unknown>, config?: { headers?: Record<string, string> }) => {
+    if (url.startsWith("/events/")) return { data: { id: 1 } }; // page-view tracking
     posts.push({ url, body, key: config?.headers?.["Idempotency-Key"] });
     return { data: orderResponses.shift() };
   }) as unknown as typeof api.post);

@@ -6,7 +6,7 @@ import type { ProductSummary } from "@/types/catalog";
 
 import { PriceTag } from "./PriceTag";
 
-export function ProductCard({ product }: { product: ProductSummary }) {
+export function ProductCard({ product, onOpen }: { product: ProductSummary; onOpen?: (product: ProductSummary) => void }) {
   return (
     <article className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-white shadow-card transition-all duration-200 ease-out hover:-translate-y-1 hover:border-brand-200 hover:shadow-lift">
       <div className="relative aspect-square overflow-hidden bg-muted">
@@ -34,7 +34,11 @@ export function ProductCard({ product }: { product: ProductSummary }) {
         )}
         <h3 className="mt-1 line-clamp-2 text-sm font-medium leading-snug text-ink">
           {/* The link covers the whole card, so the card is one tab stop */}
-          <Link to={`/product/${product.slug}`} className="after:absolute after:inset-0 focus-visible:outline-none">
+          <Link
+            to={`/product/${product.slug}`}
+            onClick={onOpen && (() => onOpen(product))}
+            className="after:absolute after:inset-0 focus-visible:outline-none"
+          >
             {product.name}
           </Link>
         </h3>

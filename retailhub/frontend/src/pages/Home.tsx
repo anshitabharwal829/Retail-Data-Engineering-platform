@@ -1,7 +1,7 @@
 import { ArrowRight, BadgePercent, RotateCcw, Truck } from "lucide-react";
 import { Link } from "react-router";
 
-import { useCategories, useProducts } from "@/api/catalog";
+import { useCategories, useProducts, useRecentlyViewed } from "@/api/catalog";
 import { ProductGrid, ProductGridSkeleton } from "@/components/product/ProductGrid";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,6 +32,18 @@ function Shelf({ title, subtitle, href, featured, onSale }: { title: string; sub
     <section className="mt-16">
       <SectionHeading title={title} subtitle={subtitle} href={href} />
       {products.isPending ? <ProductGridSkeleton count={4} /> : <ProductGrid products={items} />}
+    </section>
+  );
+}
+
+function RecentlyViewed() {
+  const recent = useRecentlyViewed(4);
+  const items = recent.data ?? [];
+  if (items.length === 0) return null; // first visit: nothing to show, and no empty skeleton either
+  return (
+    <section className="mt-16">
+      <SectionHeading title="Recently viewed" subtitle="Pick up where you left off" />
+      <ProductGrid products={items} />
     </section>
   );
 }
@@ -132,6 +144,7 @@ export default function Home() {
         </ul>
       </section>
 
+      <RecentlyViewed />
       <Shelf title="Featured picks" subtitle="Hand-picked favourites from every aisle" href="/products?featured=1" featured />
 
       <section className="mt-16 overflow-hidden rounded-3xl bg-gradient-to-r from-amber-100 via-orange-50 to-rose-100 p-8 sm:flex sm:items-center sm:justify-between sm:p-10">

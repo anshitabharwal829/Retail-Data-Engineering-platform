@@ -7,19 +7,20 @@
   A missing start or end means "no limit on that side".
 """
 
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import and_, case, or_
 
 from app.models import Product, ProductVariant
+from app.utils import time as clock
 
 CENT = Decimal("0.01")
 
 
 def utc_now() -> datetime:
-    """Naive UTC, matching how DATETIME columns are stored."""
-    return datetime.now(UTC).replace(tzinfo=None)
+    """Naive UTC, matching how DATETIME columns are stored (see app.utils.time)."""
+    return clock.utc_now()
 
 
 def sale_active(product: Product, now: datetime) -> bool:

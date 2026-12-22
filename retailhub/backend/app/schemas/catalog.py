@@ -75,6 +75,7 @@ class ProductDetail(ProductSummary):
 
 class SearchResults(BaseModel):
     query: str
+    search_id: int | None = None  # the search_logs row; send it back with a result click
     items: list[ProductSummary]
     total: int
     brands: list[FacetValue]

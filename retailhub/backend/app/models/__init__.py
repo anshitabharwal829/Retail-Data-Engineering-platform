@@ -18,6 +18,7 @@ from app.models.engagement import (
     ReviewHelpfulVote,
     WishlistItem,
 )
+from app.models.events import DeviceType, PageType, PageView, SearchLog, SiteSetting
 from app.models.order import (
     Coupon,
     CouponUsage,
@@ -38,5 +39,6 @@ __all__ = [
     "OrderItem", "OrderSequence", "OrderStatus", "OrderStatusHistory", "PaymentMethod",
     "PaymentStatus", "Product", "ProductImage", "ProductVariant", "ReferenceType",
     "User", "UserRole", "Wallet", "Notification", "NotificationType", "Review",
-    "ReviewHelpfulVote", "WishlistItem",
+    "ReviewHelpfulVote", "WishlistItem", "DeviceType", "PageType", "PageView", "SearchLog",
+    "SiteSetting",
 ]

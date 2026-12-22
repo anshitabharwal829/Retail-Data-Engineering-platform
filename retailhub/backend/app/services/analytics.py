@@ -10,12 +10,11 @@ Definitions used everywhere here:
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import and_, case, distinct, func, select
+from sqlalchemy import and_, case, distinct, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Cart,
-    CartItem,
     CartStatus,
     Category,
     Coupon,
@@ -26,6 +25,7 @@ from app.models import (
     PaymentMethod,
     Product,
     ProductVariant,
+    SearchLog,
     User,
     UserRole,
 )
@@ -33,7 +33,6 @@ from app.services import pricing
 from app.utils.time import ist_date_sql, ist_range, ist_today
 
 ZERO = Decimal("0.00")
-ABANDONED_AFTER = timedelta(hours=24)
 NOT_COUNTED = (OrderStatus.CANCELLED, OrderStatus.REFUNDED)
 
 
@@ -236,30 +235,93 @@ async def customer_cohorts(session: AsyncSession, months: int = 6) -> list[dict]
 
 
 async def cart_outcomes(session: AsyncSession, date_from: date, date_to: date) -> dict:
-    """What happened to carts started in the range.
-
-    A cart still open but untouched for ABANDONED_AFTER counts as abandoned here,
-    whether or not a job has marked it yet (phase A7 adds that job).
-    """
+    """What happened to carts started in the range. Abandonment is marked by the
+    background sweep (services/abandoned_carts); a recovered cart was abandoned,
+    came back and then became an order."""
     start, end = ist_range(date_from, date_to)
-    stale = pricing.utc_now() - ABANDONED_AFTER
-    # Changing an item does not touch the cart row, so the last activity is the newer of the two
-    last_item = select(func.max(CartItem.updated_at)).where(CartItem.cart_id == Cart.id).correlate(Cart).scalar_subquery()
-    last_activity = func.greatest(Cart.updated_at, func.coalesce(last_item, Cart.updated_at))
-    outcome = case(
-        (and_(Cart.status == CartStatus.ACTIVE, last_activity < stale), CartStatus.ABANDONED.value),
-        *((Cart.status == status, status.value) for status in CartStatus),
+    in_range = (Cart.created_at >= start, Cart.created_at < end)
+    rows = dict((await session.execute(select(Cart.status, func.count()).where(*in_range).group_by(Cart.status))).all())
+    recovered = await session.scalar(
+        select(func.count()).select_from(Cart).where(*in_range, Cart.status == CartStatus.CONVERTED, Cart.abandoned_at.is_not(None))
     )
-    carts = select(outcome.label("outcome")).where(Cart.created_at >= start, Cart.created_at < end).subquery()
-    rows = dict((await session.execute(select(carts.c.outcome, func.count()).group_by(carts.c.outcome))).all())
-    converted, abandoned = rows.get(CartStatus.CONVERTED.value, 0), rows.get(CartStatus.ABANDONED.value, 0)
+    converted, abandoned = rows.get(CartStatus.CONVERTED, 0), rows.get(CartStatus.ABANDONED, 0)
     finished = converted + abandoned
     return {
-        "active": rows.get(CartStatus.ACTIVE.value, 0),
+        "active": rows.get(CartStatus.ACTIVE, 0),
         "converted": converted,
         "abandoned": abandoned,
-        "merged": rows.get(CartStatus.MERGED.value, 0),
+        "merged": rows.get(CartStatus.MERGED, 0),
+        "recovered": recovered or 0,
         "abandonment_rate": round(abandoned / finished * 100, 1) if finished else None,
+    }
+
+
+async def search_report(session: AsyncSession, date_from: date, date_to: date, limit: int = 15) -> dict:
+    """Search quality for the range.
+
+    - Queries are grouped case- and space-insensitively ("Saree " = "saree").
+    - Click-through = searches with a clicked result / searches that had results.
+    - Search-to-purchase = searches whose clicked product the same signed-in shopper
+      ordered within 24 hours (any status), / all searches.
+    """
+    start, end = ist_range(date_from, date_to)
+    in_range = (SearchLog.created_at >= start, SearchLog.created_at < end)
+    bought = (
+        select(OrderItem.id)
+        .join(Order, Order.id == OrderItem.order_id)
+        .join(ProductVariant, ProductVariant.id == OrderItem.variant_id)
+        .where(
+            Order.user_id == SearchLog.user_id,
+            ProductVariant.product_id == SearchLog.clicked_product_id,
+            Order.created_at >= SearchLog.created_at,
+            Order.created_at < func.date_add(SearchLog.created_at, text("INTERVAL 24 HOUR")),
+        )
+        .exists()
+    )
+    searches, zero, with_results, clicked, purchased, sessions = (
+        await session.execute(
+            select(
+                func.count(),
+                func.count(case((SearchLog.results_count == 0, 1))),
+                func.count(case((SearchLog.results_count > 0, 1))),
+                func.count(SearchLog.clicked_product_id),
+                func.count(case((and_(SearchLog.user_id.is_not(None), SearchLog.clicked_product_id.is_not(None), bought), 1))),
+                func.count(distinct(SearchLog.session_id)),
+            ).where(*in_range)
+        )
+    ).one()
+
+    query = func.lower(func.trim(SearchLog.query_text))
+    count = func.count()
+    top = await session.execute(
+        select(query, count, func.avg(SearchLog.results_count), func.count(SearchLog.clicked_product_id))
+        .where(*in_range, func.trim(SearchLog.query_text) != "")
+        .group_by(query)
+        .order_by(count.desc(), query)
+        .limit(limit)
+    )
+    zero_rows = await session.execute(
+        select(query, count, func.max(SearchLog.created_at))
+        .where(*in_range, SearchLog.results_count == 0, func.trim(SearchLog.query_text) != "")
+        .group_by(query)
+        .order_by(count.desc(), query)
+        .limit(limit)
+    )
+    pct = lambda part, whole: round(part / whole * 100, 1) if whole else None  # noqa: E731
+    return {
+        "searches": searches,
+        "sessions": sessions,
+        "zero_results": zero,
+        "zero_result_rate": pct(zero, searches),
+        "click_through_rate": pct(clicked, with_results),
+        "purchased": purchased,
+        "search_to_purchase_rate": pct(purchased, searches),
+        "top_queries": [
+            {"query": q, "searches": n, "avg_results": round(float(avg or 0), 1), "clicks": c,
+             "click_through_rate": pct(c, n)}
+            for q, n, avg, c in top
+        ],
+        "zero_result_queries": [{"query": q, "searches": n, "last_searched": last} for q, n, last in zero_rows],
     }
 
 

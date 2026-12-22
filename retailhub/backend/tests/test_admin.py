@@ -266,28 +266,3 @@ def test_table_export(client, shop):
     assert client.get(f"{API}/admin/export/nope", headers=store).status_code == 404
     assert client.get(f"{API}/admin/export/categories", params={"date_from": "2026-01-01", "date_field": "updated_at"}, headers=store).status_code == 200
 
-
-def test_open_carts_left_for_a_day_count_as_abandoned(client, shop):
-    from datetime import timedelta
-
-    from sqlalchemy import update
-
-    from app.models import Cart, CartItem
-    from app.services.pricing import utc_now
-
-    buy(client, shop, sign_up(client), qty=1)  # one converted cart
-    client.cookies.clear()
-    add(client, shop["T1"])  # a guest cart, still open
-    store = admin(client)
-    outcomes = lambda: client.get(f"{API}/admin/analytics", headers=store).json()["cart_outcomes"]  # noqa: E731
-    assert (outcomes()["active"], outcomes()["abandoned"], outcomes()["converted"]) == (1, 0, 1)
-
-    async def age(hours):
-        async with SessionLocal() as s:
-            then = utc_now() - timedelta(hours=hours)
-            await s.execute(update(Cart).where(Cart.status == "active").values(updated_at=then))
-            await s.execute(update(CartItem).values(updated_at=then))
-            await s.commit()
-    run(client, age, 25)
-    body = outcomes()
-    assert (body["active"], body["abandoned"], body["abandonment_rate"]) == (0, 1, 50.0)

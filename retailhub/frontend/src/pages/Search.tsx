@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { PackageSearch } from "lucide-react";
 import { Link } from "react-router";
 
@@ -8,6 +9,7 @@ import { FilterSidebar, SortSelect } from "@/components/product/FilterSidebar";
 import { ProductGrid, ProductGridSkeleton } from "@/components/product/ProductGrid";
 import { Button } from "@/components/ui/button";
 import { useFilterParams } from "@/hooks/useFilterParams";
+import { trackSearchClick } from "@/lib/tracking";
 import type { CategoryNode } from "@/types/catalog";
 
 const PAGE = 24;
@@ -46,6 +48,9 @@ export default function Search() {
   }
 
   const data = results.data;
+  // Page 2+ is not logged again: its clicks belong to the first page's search
+  const searchId = useRef<number | null>(null);
+  if (data?.search_id) searchId.current = data.search_id;
   const total = data?.total ?? 0;
 
   return (
@@ -89,7 +94,11 @@ export default function Search() {
             </div>
           ) : (
             <>
-              <ProductGrid products={data.items} className="lg:grid-cols-3" />
+              <ProductGrid
+                products={data.items}
+                className="lg:grid-cols-3"
+                onOpen={(product) => trackSearchClick(searchId.current, product.id)}
+              />
               <nav aria-label="Pages" className="mt-8 flex justify-center gap-3">
                 {offset > 0 && (
                   <Button asChild variant="outline"><Link to={pageHref(Math.max(0, offset - PAGE))}>Previous</Link></Button>

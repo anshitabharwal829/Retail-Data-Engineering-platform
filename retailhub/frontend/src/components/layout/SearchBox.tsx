@@ -16,7 +16,7 @@ export function SearchBox() {
   const [active, setActive] = useState(-1);
   const listId = useId();
   const query = useDebounced(text.trim(), 200);
-  const suggestions = useSearch({ q: query, limit: 5 }, open && query.length >= 2);
+  const suggestions = useSearch({ q: query, limit: 5, suggest: true }, open && query.length >= 2);
   const items = query.length >= 2 ? (suggestions.data?.items ?? []) : [];
 
   useEffect(() => setActive(-1), [query]);

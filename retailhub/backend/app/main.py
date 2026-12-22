@@ -1,10 +1,14 @@
+import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_session
 from app.redis_client import redis_client
 from app.routers import (
@@ -17,12 +21,14 @@ from app.routers import (
     auth,
     cart,
     catalog,
+    events,
     notifications,
     orders,
     reviews,
     users,
     wishlist,
 )
+from app.services import abandoned_carts
 from app.services.admin_catalog import AdminCatalogError
 from app.services.carts import CartError
 from app.services.orders import CheckoutError
@@ -31,7 +37,19 @@ from app.services.wishlist import WishlistError
 
 logger = logging.getLogger("uvicorn.error")
 
-app = FastAPI(title="RetailHub API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Background work that runs while the API is up: the abandoned-cart sweep."""
+    task = asyncio.create_task(abandoned_carts.sweep_forever()) if settings.abandoned_cart_sweep else None
+    yield
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="RetailHub API", version="0.1.0", lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(catalog.router)
@@ -57,6 +75,7 @@ app.add_exception_handler(AdminCatalogError, admin_products.admin_catalog_error_
 app.include_router(admin_customers.router)
 app.include_router(admin_coupons.router)
 app.include_router(admin_analytics.router)
+app.include_router(events.router)
 
 
 @app.get("/api/v1/health")

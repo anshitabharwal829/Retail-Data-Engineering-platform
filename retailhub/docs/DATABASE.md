@@ -35,11 +35,15 @@ This file grows with each phase.
 | `review_helpful_votes` | Who found which review helpful; one vote per person per review. Not in the original list. |
 | `wishlists` | Saved variants. Removing stamps `removed_at` (and `removed_reason`), so add/remove history stays. |
 | `notifications` | In-app messages: order updates and back-in-stock alerts. `reference_type`/`reference_id` say what it is about. |
+| `page_views` | One row per page shown in the storefront: session, page type and identifier, referrer, UTM tags (landing page only), device, browser, seconds on the page. |
+| `search_logs` | One row per search (not type-ahead suggestions, not page 2): query as typed, filters (JSON), result count, the product opened from the results. |
+| `site_settings` | Shop-wide key/value settings, such as `cart_abandon_minutes` (30). |
 
 Additions to the original column lists: `carts.coupon_id`, `addresses.is_active`,
 `orders.idempotency_key`, `products.rating_average` / `products.rating_count`,
 `wishlists.removed_at` / `removed_reason` / `updated_at`, and `updated_at` on
-`notifications`.
+`notifications`, `page_views` and `search_logs` (the duration and the clicked product
+arrive after the row is written).
 
 ## Price rule
 
@@ -75,6 +79,12 @@ So for every variant, `stock_quantity` equals the sum of its
   always charges the current price and shows the old one if it changed.
 - Cart lines are working state, so removing one deletes the row. Everything else is
   kept (carts become `merged`, `converted` or `abandoned`).
+- **Abandoned after 30 minutes.** A background task in the API runs every minute and
+  marks a cart `abandoned` (with `abandoned_at`) when it is active, has items, and
+  neither the cart nor an item changed for `site_settings.cart_abandon_minutes`.
+- **Recovered carts.** When the owner of an abandoned cart comes back within 30 days,
+  that cart becomes active again and `abandoned_at` stays set. A `converted` cart
+  with `abandoned_at` is a recovered cart.
 
 ## Money rules for an order
 
@@ -199,10 +209,29 @@ keeps working while it runs.
   cannot be set below `used_count`.
 - **Analytics** is computed from the live tables at request time. IST days are
   `DATE(created_at + INTERVAL 330 MINUTE)`. Revenue = `orders.total_amount` for
-  orders not cancelled or refunded. A cart counts as abandoned when its status is
-  `abandoned`, or it is still `active` and neither it nor its items changed for 24
-  hours.
+  orders not cancelled or refunded. Cart abandonment uses the stored status (see
+  Cart rules).
 - **Table export** (`GET /api/v1/admin/export/{table}`) streams rows as CSV with UTC
   times ending in `Z`. `date_from`/`date_to` are IST days, both included, applied to
   `created_at` or `updated_at`. `users.password_hash` is never exported, and the
   Alembic and order-number bookkeeping tables are left out.
+
+## Event tracking (phase A7)
+
+- **Sessions.** The browser keeps a session id (`web-…`) in localStorage and starts a
+  new one after 30 minutes without activity. Every API call sends it as
+  `X-Session-Id`, so the page views and searches of one visit share it. `user_id` is
+  set only while signed in, so one session can start anonymous and end signed in.
+- **Page views** are posted on every storefront route change
+  (`POST /api/v1/events/pageview`). Admin and seller pages are not tracked. Device and
+  browser come from the User-Agent. The time on the page is sent when the shopper
+  leaves it (`navigator.sendBeacon`); it is accepted once, only with the same session
+  id, and capped at 4 hours.
+- **Search logs** are written by `GET /api/v1/search` itself. Type-ahead suggestions
+  (`suggest=true`) and later result pages are not logged. Opening a result records
+  `clicked_product_id` once (`POST /api/v1/events/search-click`).
+- **Search analytics:** queries are grouped ignoring case and surrounding spaces.
+  Click-through = searches with a result opened ÷ searches that found something.
+  Search to purchase = searches whose opened product the same signed-in shopper
+  ordered within 24 hours ÷ all searches.
+- Data written by the traffic simulator is described in [SIMULATOR.md](SIMULATOR.md).

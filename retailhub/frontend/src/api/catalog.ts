@@ -9,6 +9,8 @@ import type {
   SearchResults,
 } from "@/types/catalog";
 
+import { useAuth } from "@/stores/auth";
+
 import { api } from "./client";
 
 export interface ProductFilters {
@@ -74,6 +76,8 @@ export function useRelated(slug: string) {
 export interface SearchFilters extends Omit<ProductFilters, "featured" | "on_sale"> {
   q: string;
   offset?: number;
+  /** Type-ahead suggestions are not logged as searches. */
+  suggest?: boolean;
 }
 
 export function useSearch(filters: SearchFilters, enabled = true) {
@@ -83,5 +87,14 @@ export function useSearch(filters: SearchFilters, enabled = true) {
       (await api.get<SearchResults>("/search", { params: toParams({ ...filters }) })).data,
     enabled,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Products this shopper (signed in, or this browser's session) viewed last, newest first. */
+export function useRecentlyViewed(limit = 8) {
+  const userId = useAuth((s) => s.user?.id);
+  return useQuery({
+    queryKey: ["recently-viewed", userId ?? null, limit],
+    queryFn: async () => (await api.get<ProductSummary[]>("/recently-viewed", { params: { limit } })).data,
   });
 }

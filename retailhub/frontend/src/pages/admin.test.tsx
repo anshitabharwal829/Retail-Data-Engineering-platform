@@ -7,7 +7,7 @@ import { AppRoutes } from "@/App";
 import { api } from "@/api/client";
 import { fromISTInput, parseAttributes, toISTInput } from "@/pages/admin/ProductEditor";
 import { useAuth } from "@/stores/auth";
-import type { Coupon, CustomerDetail, Dashboard, ImportReport } from "@/types/admin";
+import type { Analytics, Coupon, CustomerDetail, Dashboard, ImportReport } from "@/types/admin";
 
 const emptyCart = { items: [], item_count: 0, coupon_code: null, coupon_error: null, can_checkout: false,
   totals: { subtotal: "0.00", discount: "0.00", tax: "0.00", shipping: "0.00", total: "0.00", free_shipping_remaining: "499.00" } };
@@ -68,6 +68,7 @@ beforeEach(() => {
       "/admin/products": { items: [], total: 0 },
       "/admin/customers/5": customer,
       "/admin/coupons": [] as Coupon[],
+      "/admin/analytics": analytics,
       "/admin/export": [{ name: "orders", columns: ["id", "order_number", "created_at"], date_fields: ["created_at", "updated_at"] }, { name: "order_sequences_x", columns: ["day"], date_fields: [] }],
     };
     if (url === "/admin/export/orders") {
@@ -101,6 +102,31 @@ function renderAt(path: string) {
     </QueryClientProvider>,
   );
 }
+
+const analytics: Analytics = {
+  date_from: "2026-11-23", date_to: "2026-12-22",
+  totals: { date: "", revenue: "5000.00", orders: 5 } as unknown as Analytics["totals"],
+  sales_by_day: [{ date: "2026-12-21", revenue: "2000.00", orders: 2 }, { date: "2026-12-22", revenue: "3000.00", orders: 3 }],
+  sales_by_category: [], sales_by_payment_method: [], top_products: [], customer_cohorts: [], coupons: [],
+  cart_outcomes: { active: 1, converted: 17, abandoned: 3, merged: 0, recovered: 2, abandonment_rate: 15 },
+  search: {
+    searches: 1240, sessions: 800, zero_results: 248, zero_result_rate: 20, click_through_rate: 45.5, purchased: 62,
+    search_to_purchase_rate: 5, top_queries: [{ query: "kurta", searches: 120, avg_results: 14.2, clicks: 60, click_through_rate: 50 }],
+    zero_result_queries: [{ query: "iphone 15", searches: 31, last_searched: "2026-12-22T04:30:00Z" }],
+  },
+};
+
+describe("analytics", () => {
+  it("shows search quality and recovered carts", async () => {
+    renderAt("/admin/analytics");
+    expect(await screen.findByText("1,240")).toBeTruthy();
+    expect(screen.getByText("45.5%")).toBeTruthy(); // click-through
+    expect(screen.getByText("kurta")).toBeTruthy();
+    expect(screen.getByText("iphone 15")).toBeTruthy();
+    expect(screen.getByText("22 Dec 2026, 10:00 am")).toBeTruthy(); // IST
+    expect(screen.getByText("Recovered (abandoned, then ordered)").nextElementSibling?.textContent).toBe("2");
+  });
+});
 
 describe("admin dashboard", () => {
   it("compares today with yesterday and lists status, stock and recent orders", async () => {

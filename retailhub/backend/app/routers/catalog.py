@@ -3,12 +3,13 @@ from decimal import Decimal
 from html import escape
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Product
+from app.dependencies import get_optional_user
+from app.models import Product, User
 from app.schemas.catalog import (
     CategoryNode,
     FacetValue,
@@ -17,7 +18,7 @@ from app.schemas.catalog import (
     ProductSummary,
     SearchResults,
 )
-from app.services import catalog, search
+from app.services import catalog, search, tracking
 from app.services.catalog import Sort
 
 router = APIRouter(prefix="/api/v1", tags=["catalog"])
@@ -86,6 +87,7 @@ async def related(slug: str, session: Session):
 @router.get("/search", response_model=SearchResults)
 async def search_products(
     session: Session,
+    user: Annotated[User | None, Depends(get_optional_user)],
     q: Annotated[str, Query(max_length=200)] = "",
     category: str | None = None,
     brand: Annotated[list[str], Query()] = [],  # noqa: B006
@@ -96,6 +98,8 @@ async def search_products(
     sort: Sort | None = None,
     limit: Annotated[int, Query(ge=1, le=60)] = 24,
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    suggest: bool = False,  # type-ahead suggestions: not logged
+    x_session_id: Annotated[str | None, Header()] = None,
 ):
     try:
         ids, total, facets = await search.search(
@@ -114,8 +118,22 @@ async def search_products(
         raise HTTPException(503, "Search is unavailable right now") from None
     names = await search.category_names(session)
     category_counts = facets.get("category_slugs", {})
+    search_id = None
+    if not suggest and offset == 0:  # a new search or new filters; later pages are the same search
+        filters = {
+            "category": category, "brand": brand or None, "min_price": str(min_price) if min_price is not None else None,
+            "max_price": str(max_price) if max_price is not None else None, "in_stock": in_stock or None,
+            "min_rating": min_rating, "sort": sort,
+        }
+        entry = await tracking.log_search(
+            session, user_id=user.id if user else None, session_id=tracking.clean_session_id(x_session_id),
+            query=q, filters={k: v for k, v in filters.items() if v is not None}, results_count=total,
+        )
+        await session.commit()
+        search_id = entry.id
     return SearchResults(
         query=q,
+        search_id=search_id,
         items=await catalog.summaries_by_ids(session, ids),
         total=total,
         brands=[FacetValue(value=b, count=n) for b, n in sorted(facets.get("brand", {}).items())],

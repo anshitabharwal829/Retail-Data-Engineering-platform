@@ -67,6 +67,8 @@ export interface ProductDetail extends ProductSummary {
 
 export interface SearchResults {
   query: string;
+  /** The logged search (first page only), for reporting which result was opened. */
+  search_id: number | null;
   items: ProductSummary[];
   total: number;
   brands: FacetValue[];

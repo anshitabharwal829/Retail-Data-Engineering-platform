@@ -392,6 +392,7 @@ class CartOutcomes(BaseModel):
     converted: int
     abandoned: int
     merged: int
+    recovered: int  # abandoned, came back, then ordered
     abandonment_rate: float | None
 
 
@@ -400,6 +401,32 @@ class CouponSales(BaseModel):
     orders: int
     discount_given: Decimal
     revenue: Decimal
+
+
+class TopQuery(BaseModel):
+    query: str
+    searches: int
+    avg_results: float
+    clicks: int
+    click_through_rate: float | None
+
+
+class ZeroResultQuery(BaseModel):
+    query: str
+    searches: int
+    last_searched: UTCDateTime
+
+
+class SearchAnalytics(BaseModel):
+    searches: int
+    sessions: int
+    zero_results: int
+    zero_result_rate: float | None
+    click_through_rate: float | None
+    purchased: int
+    search_to_purchase_rate: float | None
+    top_queries: list[TopQuery]
+    zero_result_queries: list[ZeroResultQuery]
 
 
 class Analytics(BaseModel):
@@ -413,6 +440,7 @@ class Analytics(BaseModel):
     customer_cohorts: list[Cohort]
     cart_outcomes: CartOutcomes
     coupons: list[CouponSales]
+    search: SearchAnalytics
 
 
 class ExportTable(BaseModel):

@@ -10,7 +10,7 @@ cancelled, its stock and coupon are given back and the items return to the cart.
 """
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select, text
@@ -90,7 +90,7 @@ async def set_status(
 
 async def next_order_number(session: AsyncSession) -> str:
     """RH-YYYYMMDD-NNNN with the IST date. One atomic statement, so numbers never repeat."""
-    today: date = (datetime.now(UTC) + IST).date()
+    today: date = (pricing.utc_now() + IST).date()
     await session.execute(
         text(
             # last_value is a reserved word in MySQL 8, hence the backticks
