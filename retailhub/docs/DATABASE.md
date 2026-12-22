@@ -120,6 +120,34 @@ after a cancellation, so per-user limits ignore cancelled orders.
 - Every order has at least one `order_status_history` row, and the last row's
   `to_status` equals `orders.status`.
 
+## Order lifecycle
+
+Every change goes through `services/order_flow.change_status`, which locks the order
+row, checks the move is allowed, writes `order_status_history` and applies the side
+effects in one transaction.
+
+| From | Allowed next (admin) | Side effects |
+| --- | --- | --- |
+| `pending` | `cancelled` | (payment still running; only a stuck order is cancelled by hand) |
+| `confirmed` | `processing`, `cancelled` | |
+| `processing` | `shipped`, `cancelled` | `shipped_at` set on shipping |
+| `shipped` | `delivered` | `delivered_at` set; a COD order becomes `paid` |
+| `delivered` | `refund_requested` | |
+| `refund_requested` | `returned`, `delivered` (return rejected, note required) | |
+| `returned` | `refunded` | stock comes back as `inventory_logs` type `return` |
+| `cancelled`, `refunded` | none | |
+
+**Cancelling** gives stock back (`inventory_logs` type `restock`), releases the coupon
+use and refunds a paid order (wallet money goes back to the wallet; UPI and card are
+mock refunds). A cancelled COD order that was never paid keeps `payment_status = pending`.
+**Refunding** a returned order sets `payment_status = refunded` for the full total.
+
+Customers may cancel while an order is `confirmed` or `processing`, and ask for a
+return (`refund_requested`) within 7 days of `delivered_at`.
+
+Cancellation locks rows in the same order as checkout (order, coupon, wallet, stock),
+so a checkout and a cancellation never deadlock each other.
+
 ## Search
 
 Meilisearch holds a copy of active products for ranking and typo tolerance.

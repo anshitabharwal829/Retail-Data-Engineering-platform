@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A3 (cart, coupons and checkout).**
+**Current phase: A4 (order management).**
 
 ## Setup
 
@@ -68,6 +68,15 @@ All payments are mock. Nothing real is charged.
 Coupons to try: `WELCOME10` (10%, once per customer), `FLAT100` (over ₹999),
 `BOOKS20` (books only), `FIRST50` (first 50 orders), `MONSOON15` (expired) and
 `DIWALI25` (not started yet).
+
+### Managing orders
+
+Log in as `admin@example.com` and open http://localhost:5173/admin/orders to filter
+orders, move them through processing, shipped and delivered (one at a time or in
+bulk), cancel them and handle returns. Customers see their orders under
+**My orders** (`/account/orders`), where they can cancel before shipping and ask
+for a return within 7 days of delivery. The allowed moves are listed in
+[docs/DATABASE.md](docs/DATABASE.md).
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.

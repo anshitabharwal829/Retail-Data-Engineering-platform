@@ -24,7 +24,7 @@ function order(extra: Partial<Order>): Order {
     currency: "INR", coupon_code: null, cancel_reason: null, notes: null, created_at: "2026-12-22T06:30:00Z",
     items: [{ variant_id: 7, product_slug: "game", image_url: null, product_name: "Board Game", variant_name: "Standard",
       quantity: 1, unit_price: "1200.00", discount_per_unit: "0.00", tax_per_unit: "183.05", line_total: "1200.00" }],
-    history: [], shipping_address: home, billing_address: home, ...extra };
+    history: [], shipping_address: home, billing_address: home, can_cancel: true, can_return: false, ...extra };
 }
 
 let posts: { url: string; body: Record<string, unknown>; key?: string }[] = [];

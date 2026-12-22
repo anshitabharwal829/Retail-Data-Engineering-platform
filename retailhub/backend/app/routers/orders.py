@@ -7,10 +7,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.dependencies import get_current_user
-from app.models import Address, Coupon, CouponUsage, Order, Product, ProductImage, ProductVariant, User
+from app.models import Address, Coupon, CouponUsage, Order, OrderStatus, Product, ProductImage, ProductVariant, User
 from app.schemas.account import AddressOut
-from app.schemas.order import OrderItemOut, OrderList, OrderOut, OrderSummary, PlaceOrder, StatusChange
-from app.services import orders
+from app.schemas.order import (
+    CancelRequest,
+    OrderItemOut,
+    OrderList,
+    OrderOut,
+    OrderSummary,
+    PlaceOrder,
+    ReturnRequest,
+    StatusChange,
+)
+from app.services import order_flow, orders
 from app.services.orders import CheckoutError, CheckoutRequest
 
 router = APIRouter(prefix="/api/v1/orders", tags=["orders"])
@@ -76,6 +85,8 @@ async def order_out(session: AsyncSession, order: Order) -> OrderOut:
         ],
         shipping_address=AddressOut.model_validate(shipping),
         billing_address=AddressOut.model_validate(billing),
+        can_cancel=order_flow.can_cancel(order),
+        can_return=order_flow.can_return(order),
     )
 
 
@@ -139,6 +150,26 @@ async def order_detail(order_number: str, session: Session, user: CurrentUser):
     order = await session.scalar(select(Order).where(Order.order_number == order_number))
     if order is None or order.user_id != user.id:  # someone else's order looks the same as a missing one
         raise HTTPException(404, "Order not found")
+    return await order_out(session, order)
+
+
+@router.post("/{order_number}/cancel", response_model=OrderOut)
+async def cancel_order(order_number: str, body: CancelRequest, session: Session, user: CurrentUser):
+    order = await order_flow.change_status(
+        session, order_number, OrderStatus.CANCELLED, user, body.reason or "cancelled by customer", as_customer=True
+    )
+    await session.commit()
+    await session.refresh(order)
+    return await order_out(session, order)
+
+
+@router.post("/{order_number}/return", response_model=OrderOut)
+async def request_return(order_number: str, body: ReturnRequest, session: Session, user: CurrentUser):
+    order = await order_flow.change_status(
+        session, order_number, OrderStatus.REFUND_REQUESTED, user, body.reason, as_customer=True
+    )
+    await session.commit()
+    await session.refresh(order)
     return await order_out(session, order)
 
 

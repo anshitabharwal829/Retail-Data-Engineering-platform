@@ -1,7 +1,14 @@
+import { type FormEvent, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
-import { useOrder } from "@/api/orders";
+import { errorMessage } from "@/api/client";
+import { useCancelOrder, useOrder, useRequestReturn } from "@/api/orders";
+import { FormError } from "@/components/layout/FormField";
 import { AddressText } from "@/components/order/AddressForm";
+import { OrderTimeline } from "@/components/order/OrderTimeline";
+import { StatusBadge } from "@/components/order/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { formatINR, formatIST } from "@/lib/format";
 import type { Order } from "@/types/order";
@@ -14,7 +21,6 @@ const METHOD_LABEL: Record<Order["payment_method"], string> = {
   wallet_mock: "Wallet",
 };
 
-const words = (value: string) => value.replace(/_/g, " ");
 
 export default function OrderDetail() {
   const { orderNumber = "" } = useParams();
@@ -39,9 +45,8 @@ export default function OrderDetail() {
       </div>
       <div className="grid gap-6 md:grid-cols-[1fr_320px]">
         <Card>
-          <p className="mb-4 text-sm">
-            Status <strong className="capitalize">{words(o.status)}</strong> · Payment{" "}
-            <strong className="capitalize">{words(o.payment_status)}</strong> ({METHOD_LABEL[o.payment_method]})
+          <p className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+            <StatusBadge status={o.status} /> Payment <StatusBadge status={o.payment_status} /> ({METHOD_LABEL[o.payment_method]})
           </p>
           {o.cancel_reason && <p className="mb-4 text-sm text-danger">Cancelled: {o.cancel_reason}</p>}
           <ul className="divide-y divide-border">
@@ -65,6 +70,11 @@ export default function OrderDetail() {
           </ul>
         </Card>
         <div className="grid content-start gap-6">
+          <Card>
+            <h2 className="mb-3 text-base font-semibold">Tracking</h2>
+            <OrderTimeline order={o} />
+            {(o.can_cancel || o.can_return) && <OrderActions order={o} />}
+          </Card>
           <Card className="grid gap-2 text-sm">
             <h2 className="text-base font-semibold">Payment summary</h2>
             <Line label="Subtotal" value={formatINR(o.subtotal)} />
@@ -80,6 +90,41 @@ export default function OrderDetail() {
         </div>
       </div>
     </div>
+  );
+}
+
+function OrderActions({ order }: { order: Order }) {
+  const [open, setOpen] = useState<"cancel" | "return" | null>(null);
+  const cancel = useCancelOrder();
+  const requestReturn = useRequestReturn();
+  const action = open === "return" ? requestReturn : cancel;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    action.mutate({ orderNumber: order.order_number, reason: reason || undefined }, { onSuccess: () => setOpen(null) });
+  }
+
+  if (!open) {
+    return (
+      <div className="mt-4 flex gap-2">
+        {order.can_cancel && <Button variant="outline" size="sm" onClick={() => setOpen("cancel")}>Cancel order</Button>}
+        {order.can_return && <Button variant="outline" size="sm" onClick={() => setOpen("return")}>Return items</Button>}
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={submit} className="mt-4 grid gap-2 rounded-md border border-border p-3 text-sm">
+      <p className="font-medium">{open === "cancel" ? "Cancel this order?" : "Ask to return this order"}</p>
+      {open === "cancel" && order.payment_status === "paid" && <p className="text-muted-foreground">You will get a full refund.</p>}
+      <label htmlFor="reason">{open === "cancel" ? "Reason (optional)" : "What went wrong?"}</label>
+      <Input id="reason" name="reason" maxLength={255} required={open === "return"} minLength={open === "return" ? 3 : undefined} />
+      <FormError message={action.isError ? errorMessage(action.error) : null} />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={action.isPending}>{open === "cancel" ? "Yes, cancel it" : "Send request"}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(null)}>Keep order</Button>
+      </div>
+    </form>
   );
 }
 

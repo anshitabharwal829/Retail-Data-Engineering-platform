@@ -2,6 +2,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { Address, AddressInput, Order, OrderSummary, PlaceOrderInput } from "@/types/order";
 
+function useOrderAction(action: "cancel" | "return") {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ orderNumber, reason }: { orderNumber: string; reason?: string }) =>
+      (await api.post<Order>(`/orders/${encodeURIComponent(orderNumber)}/${action}`, { reason })).data,
+    onSuccess: (order) => {
+      client.setQueryData(["orders", order.order_number], order);
+      void client.invalidateQueries({ queryKey: ["orders", "list"] });
+      void client.invalidateQueries({ queryKey: ["wallet"] });
+    },
+  });
+}
+
+export const useCancelOrder = () => useOrderAction("cancel");
+export const useRequestReturn = () => useOrderAction("return");
+
 import { api } from "./client";
 
 export function useAddresses() {

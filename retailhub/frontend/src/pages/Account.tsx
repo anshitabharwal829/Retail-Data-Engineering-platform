@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+
 import { useAuth } from "@/stores/auth";
 
 export default function Account() {
@@ -13,6 +15,7 @@ export default function Account() {
         <dt className="text-muted-foreground">Role</dt>
         <dd>{user.role}</dd>
       </dl>
+      <Link to="/account/orders" className="mt-6 inline-block font-medium text-brand hover:underline">My orders →</Link>
     </section>
   );
 }

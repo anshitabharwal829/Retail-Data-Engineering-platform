@@ -3,12 +3,16 @@ import { useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
 
 import { refreshSession } from "@/api/client";
+import { AdminLayout } from "@/components/admin/AdminLayout";
 import { Layout } from "@/components/layout/Layout";
 import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
 import Account from "@/pages/Account";
+import AdminOrderDetail from "@/pages/admin/OrderDetail";
+import AdminOrders from "@/pages/admin/Orders";
 import CartPage from "@/pages/Cart";
 import Checkout from "@/pages/Checkout";
 import OrderDetail from "@/pages/OrderDetail";
+import OrderHistory from "@/pages/OrderHistory";
 import ForgotPassword from "@/pages/auth/ForgotPassword";
 import Login from "@/pages/auth/Login";
 import Register from "@/pages/auth/Register";
@@ -42,9 +46,14 @@ export function AppRoutes() {
           <Route path="account" element={<Account />} />
           <Route path="checkout" element={<Checkout />} />
           <Route path="orders/:orderNumber" element={<OrderDetail />} />
+          <Route path="account/orders" element={<OrderHistory />} />
         </Route>
         <Route element={<ProtectedRoute roles={["admin"]} />}>
-          <Route path="admin/*" element={<Placeholder title="Admin dashboard" />} />
+          <Route path="admin" element={<AdminLayout />}>
+            <Route index element={<Placeholder title="Dashboard" />} />
+            <Route path="orders" element={<AdminOrders />} />
+            <Route path="orders/:orderNumber" element={<AdminOrderDetail />} />
+          </Route>
         </Route>
         <Route element={<ProtectedRoute roles={["seller", "admin"]} />}>
           <Route path="seller/*" element={<Placeholder title="Seller portal" />} />

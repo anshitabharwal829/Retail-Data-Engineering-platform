@@ -68,6 +68,8 @@ class OrderOut(BaseModel):
     history: list[StatusChange]
     shipping_address: AddressOut
     billing_address: AddressOut
+    can_cancel: bool = False
+    can_return: bool = False
 
 
 class OrderSummary(BaseModel):
@@ -83,3 +85,59 @@ class OrderSummary(BaseModel):
 class OrderList(BaseModel):
     items: list[OrderSummary]
     total: int
+
+
+class CancelRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class ReturnRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=255)
+
+
+class Customer(BaseModel):
+    id: int
+    email: str
+    name: str
+
+
+class AdminOrderOut(OrderOut):
+    customer: Customer
+    allowed_next: list[OrderStatus]
+
+
+class AdminOrderRow(BaseModel):
+    order_number: str
+    customer_email: str
+    customer_name: str
+    status: OrderStatus
+    payment_method: PaymentMethod
+    payment_status: PaymentStatus
+    total_amount: Decimal
+    item_count: int
+    created_at: UTCDateTime
+
+
+class AdminOrderList(BaseModel):
+    items: list[AdminOrderRow]
+    total: int
+    status_counts: dict[str, int]
+
+
+class StatusUpdate(BaseModel):
+    status: OrderStatus
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class BulkStatusUpdate(StatusUpdate):
+    order_numbers: list[str] = Field(min_length=1, max_length=100)
+
+
+class BulkResult(BaseModel):
+    order_number: str
+    ok: bool
+    error: str | None = None
+
+
+class BulkResults(BaseModel):
+    results: list[BulkResult]

@@ -235,7 +235,10 @@ async def settle_payment(session: AsyncSession, order_id: int, result: payments.
         locked(select(Order).where(Order.id == order_id))
     )
     if order.status != OrderStatus.PENDING:
-        return  # already settled
+        if order.status == OrderStatus.CANCELLED and result.ok:
+            order.payment_status = PaymentStatus.REFUNDED  # cancelled while paying: give it back
+            await session.commit()
+        return
     if result.ok:
         order.payment_status = PaymentStatus.PAID
         await set_status(session, order, OrderStatus.CONFIRMED, notes=result.message)
@@ -247,17 +250,26 @@ async def settle_payment(session: AsyncSession, order_id: int, result: payments.
     await session.commit()
 
 
-async def release(session: AsyncSession, order: Order, *, restore_cart: bool) -> None:
-    """Undo what placing the order took: stock, the coupon use and (optionally) the cart."""
+async def release_coupon(session: AsyncSession, order: Order) -> CouponUsage | None:
+    usage = await session.scalar(select(CouponUsage).where(CouponUsage.order_id == order.id))
+    if usage:
+        coupon = await session.scalar(locked(select(Coupon).where(Coupon.id == usage.coupon_id)))
+        coupon.used_count -= 1  # the usage row stays as history; cancelled orders do not count
+    return usage
+
+
+async def return_stock(session: AsyncSession, order: Order) -> None:
     for item in sorted(order.items, key=lambda i: i.variant_id):
         await adjust_stock(
             session, item.variant_id, item.quantity, ChangeType.RESTOCK, ReferenceType.ORDER,
             reference_id=order.order_number, notes="order cancelled",
         )
-    usage = await session.scalar(select(CouponUsage).where(CouponUsage.order_id == order.id))
-    if usage:
-        coupon = await session.scalar(locked(select(Coupon).where(Coupon.id == usage.coupon_id)))
-        coupon.used_count -= 1  # the usage row stays as history; cancelled orders do not count
+
+
+async def release(session: AsyncSession, order: Order, *, restore_cart: bool) -> None:
+    """Undo what placing the order took. Locks in checkout's order: coupon, then stock."""
+    usage = await release_coupon(session, order)
+    await return_stock(session, order)
     if restore_cart:
         user = await session.get(User, order.user_id)
         resolved = await carts.resolve(session, user, None, create=True)
@@ -268,5 +280,3 @@ async def release(session: AsyncSession, order: Order, *, restore_cart: bool) ->
                 pass  # product withdrawn meanwhile: nothing to put back
         if usage and resolved.cart.coupon_id is None:
             resolved.cart.coupon_id = usage.coupon_id
-
-

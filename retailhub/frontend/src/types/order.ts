@@ -59,6 +59,31 @@ export interface Order {
   history: StatusChange[];
   shipping_address: Address;
   billing_address: Address;
+  can_cancel: boolean;
+  can_return: boolean;
+}
+
+export interface AdminOrder extends Order {
+  customer: { id: number; email: string; name: string };
+  allowed_next: OrderStatus[];
+}
+
+export interface AdminOrderRow {
+  order_number: string;
+  customer_email: string;
+  customer_name: string;
+  status: OrderStatus;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  total_amount: string;
+  item_count: number;
+  created_at: string;
+}
+
+export interface AdminOrderList {
+  items: AdminOrderRow[];
+  total: number;
+  status_counts: Partial<Record<OrderStatus, number>>;
 }
 
 export interface OrderSummary {
