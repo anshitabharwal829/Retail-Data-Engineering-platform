@@ -7,7 +7,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.redis_client import redis_client
-from app.routers import account, admin_orders, auth, cart, catalog, notifications, orders, reviews, users, wishlist
+from app.routers import (
+    account,
+    admin_analytics,
+    admin_coupons,
+    admin_customers,
+    admin_orders,
+    admin_products,
+    auth,
+    cart,
+    catalog,
+    notifications,
+    orders,
+    reviews,
+    users,
+    wishlist,
+)
+from app.services.admin_catalog import AdminCatalogError
 from app.services.carts import CartError
 from app.services.orders import CheckoutError
 from app.services.reviews import ReviewError
@@ -36,6 +52,11 @@ async def _service_error(_: Request, error: ReviewError | WishlistError) -> JSON
 
 app.add_exception_handler(ReviewError, _service_error)
 app.add_exception_handler(WishlistError, _service_error)
+app.include_router(admin_products.router)
+app.add_exception_handler(AdminCatalogError, admin_products.admin_catalog_error_handler)
+app.include_router(admin_customers.router)
+app.include_router(admin_coupons.router)
+app.include_router(admin_analytics.router)
 
 
 @app.get("/api/v1/health")

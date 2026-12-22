@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,16 +21,11 @@ from app.schemas.order import (
 )
 from app.services import order_flow
 from app.services.order_flow import OrderFlowError
+from app.utils.time import ist_day_start_utc
 
 router = APIRouter(prefix="/api/v1/admin/orders", tags=["admin: orders"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 Admin = Annotated[User, Depends(require_roles(UserRole.ADMIN))]
-IST = timedelta(hours=5, minutes=30)
-
-
-def ist_day_start_utc(day: date) -> datetime:
-    """Midnight IST on that day, as naive UTC (how the database stores times)."""
-    return datetime(day.year, day.month, day.day) - IST
 
 
 @router.get("", response_model=AdminOrderList)

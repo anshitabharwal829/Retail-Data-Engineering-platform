@@ -55,13 +55,14 @@ async def _wait(client: httpx.AsyncClient, task: dict[str, Any]) -> None:
     raise TimeoutError("Meilisearch task did not finish")
 
 
-async def build_documents(session: AsyncSession) -> list[dict[str, Any]]:
+async def build_documents(session: AsyncSession, ids: list[int] | None = None) -> list[dict[str, Any]]:
     now = pricing.utc_now()
     categories = await active_categories(session)
     active_ids = {c.id for c in categories}
-    products = await session.scalars(
-        select(Product).options(raiseload(Product.images)).where(Product.is_active)
-    )
+    query = select(Product).options(raiseload(Product.images)).where(Product.is_active)
+    if ids is not None:
+        query = query.where(Product.id.in_(ids))
+    products = await session.scalars(query)
     docs = []
     for p in products:
         if p.category_id not in active_ids:
@@ -190,3 +191,18 @@ async def update_rating(product_id: int, rating: float) -> None:
             response.raise_for_status()
     except httpx.HTTPError:
         logger.warning("could not update search rating for product %s", product_id, exc_info=True)
+
+
+async def sync_products(session: AsyncSession, ids: list[int]) -> None:
+    """After an admin edit: upsert the products that are listed, remove the ones that are not.
+    Best effort, like update_rating: `commands.reindex_search` repairs anything missed."""
+    docs = await build_documents(session, ids)
+    gone = sorted(set(ids) - {d["id"] for d in docs})
+    try:
+        async with _client() as client:
+            if docs:
+                (await client.put(f"/indexes/{settings.meili_index}/documents", json=docs)).raise_for_status()
+            if gone:
+                (await client.post(f"/indexes/{settings.meili_index}/documents/delete-batch", json=gone)).raise_for_status()
+    except httpx.HTTPError:
+        logger.warning("could not sync products %s to search", ids, exc_info=True)

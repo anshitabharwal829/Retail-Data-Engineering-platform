@@ -40,7 +40,7 @@ export default function AdminOrderDetail() {
   }
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-1 gap-6">
       <Link to="/admin/orders" className="inline-flex items-center gap-1 text-sm font-semibold text-brand hover:text-brand-800"><ArrowLeft className="size-4" aria-hidden /> All orders</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-bold">{o.order_number}</h1>

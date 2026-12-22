@@ -12,7 +12,7 @@ import { Logo } from "./Logo";
 import { SearchBox } from "./SearchBox";
 
 const iconLink =
-  "relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-brand-50 hover:text-brand-800";
+  "relative flex items-center gap-1.5 rounded-xl px-2 py-2 sm:px-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-brand-50 hover:text-brand-800";
 
 export function Header() {
   const { user, status } = useAuth();
@@ -26,7 +26,7 @@ export function Header() {
         <div className="hidden flex-1 justify-center md:flex">
           <SearchBox />
         </div>
-        <div className="ml-auto flex items-center gap-1 md:ml-0">
+        <div className="ml-auto flex items-center sm:gap-1 md:ml-0">
           {user?.role === "admin" && (
             <Link to="/admin" className={iconLink}>
               <LayoutDashboard className="size-5" aria-hidden />
@@ -35,7 +35,7 @@ export function Header() {
             </Link>
           )}
           {(user?.role === "seller" || user?.role === "admin") && (
-            <Link to="/seller" className={iconLink}>
+            <Link to="/seller" className={`${iconLink} max-sm:hidden`}>
               <Store className="size-5" aria-hidden />
               <span className="hidden lg:inline">Seller</span>
               <span className="sr-only lg:hidden">Seller</span>

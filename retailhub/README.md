@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A5 (reviews, wishlist, notifications).**
+**Current phase: A6 (admin panel).**
 
 ## Setup
 
@@ -90,6 +90,23 @@ for a return within 7 days of delivery. The allowed moves are listed in
 - **Notifications:** the bell in the header (checked every 30 seconds) lists order
   updates and back-in-stock alerts; `/account/notifications` has the full list.
   Move an order through the admin pages to see them arrive.
+
+### Admin panel
+
+Log in as `admin@example.com` and open http://localhost:5173/admin.
+
+| Page | What it does |
+| --- | --- |
+| Dashboard | Today's orders, revenue, new customers and cart conversion against yesterday; 30-day revenue line; top products; orders by status; low stock; recent orders |
+| Products | Search and filter; create and edit products with variants and images; restock or correct stock (logged in `inventory_logs`); CSV export and import (check the file first, then import; all or nothing) |
+| Customers | Search, sort by spend or orders; detail page with orders, reviews and an activity timeline; deactivate (signs them out everywhere) or reactivate |
+| Coupons | Create and edit (codes are never deleted, switch them off); uses, discount given and revenue per coupon |
+| Analytics | For any IST date range up to a year: sales by day, category and payment method, top products, customer cohorts, cart outcomes and coupons |
+| Reports | Download any table as CSV, optionally for a date range on `created_at` or `updated_at` (password hashes are never exported) |
+
+Revenue everywhere leaves out cancelled and refunded orders. A cart counts as
+abandoned once it has been left untouched for 24 hours. Search analysis comes in
+phase A7, with event tracking.
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.

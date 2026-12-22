@@ -1,7 +1,11 @@
 """In-app notifications. Created in the same transaction as the change they describe."""
 
+from decimal import Decimal
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.money import inr
 
 from app.models import (
     Notification,
@@ -106,3 +110,25 @@ def link(notification: Notification) -> str | None:
     if notification.reference_type == "product":
         return f"/product/{notification.reference_id}"
     return None
+
+
+async def price_drops(session: AsyncSession, product: Product, before: dict[int, Decimal], after: dict[int, Decimal]) -> None:
+    """Tell wishlisters when the price of a variant they saved goes down."""
+    dropped = {vid: (before[vid], after[vid]) for vid in after if vid in before and after[vid] < before[vid]}
+    if not dropped or not product.is_active:
+        return
+    rows = await session.execute(
+        select(WishlistItem.user_id, WishlistItem.variant_id).where(
+            WishlistItem.variant_id.in_(dropped), WishlistItem.removed_at.is_(None)
+        )
+    )
+    told: set[int] = set()
+    for user_id, variant_id in rows:
+        if user_id in told:  # one message per product, even with two variants saved
+            continue
+        told.add(user_id)
+        old, new = dropped[variant_id]
+        add(
+            session, user_id, NotificationType.PRICE_DROP, "Price drop",
+            f"{product.name} from your wishlist is now {inr(new)} (was {inr(old)}).", ("product", product.slug),
+        )

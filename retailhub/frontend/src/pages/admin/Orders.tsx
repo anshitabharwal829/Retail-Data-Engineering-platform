@@ -123,7 +123,7 @@ export default function AdminOrders() {
       )}
 
       {orders.isError && <FormError message={errorMessage(orders.error)} />}
-      <div className="overflow-x-auto rounded-2xl border border-border/70 bg-white shadow-card">
+      <div className="relative overflow-x-auto rounded-2xl border border-border/70 bg-white shadow-card">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <tr>

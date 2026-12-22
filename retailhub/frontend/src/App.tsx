@@ -7,8 +7,16 @@ import { AdminLayout } from "@/components/admin/AdminLayout";
 import { Layout } from "@/components/layout/Layout";
 import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
 import Account from "@/pages/Account";
+import AdminAnalytics from "@/pages/admin/Analytics";
+import AdminCoupons from "@/pages/admin/Coupons";
+import AdminCustomerDetail from "@/pages/admin/CustomerDetail";
+import AdminCustomers from "@/pages/admin/Customers";
+import AdminDashboard from "@/pages/admin/Dashboard";
 import AdminOrderDetail from "@/pages/admin/OrderDetail";
 import AdminOrders from "@/pages/admin/Orders";
+import ProductEditor from "@/pages/admin/ProductEditor";
+import AdminProducts from "@/pages/admin/Products";
+import AdminReports from "@/pages/admin/Reports";
 import CartPage from "@/pages/Cart";
 import Checkout from "@/pages/Checkout";
 import OrderDetail from "@/pages/OrderDetail";
@@ -56,9 +64,17 @@ export function AppRoutes() {
         </Route>
         <Route element={<ProtectedRoute roles={["admin"]} />}>
           <Route path="admin" element={<AdminLayout />}>
-            <Route index element={<Placeholder title="Dashboard" />} />
+            <Route index element={<AdminDashboard />} />
             <Route path="orders" element={<AdminOrders />} />
             <Route path="orders/:orderNumber" element={<AdminOrderDetail />} />
+            <Route path="products" element={<AdminProducts />} />
+            <Route path="products/new" element={<ProductEditor />} />
+            <Route path="products/:productId" element={<ProductEditor />} />
+            <Route path="customers" element={<AdminCustomers />} />
+            <Route path="customers/:customerId" element={<AdminCustomerDetail />} />
+            <Route path="coupons" element={<AdminCoupons />} />
+            <Route path="analytics" element={<AdminAnalytics />} />
+            <Route path="reports" element={<AdminReports />} />
           </Route>
         </Route>
         <Route element={<ProtectedRoute roles={["seller", "admin"]} />}>

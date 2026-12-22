@@ -180,3 +180,29 @@ keeps working while it runs.
   - stock going from 0 to more than 0 (`inventory.adjust_stock`) for everyone with
     that variant on their wishlist, skipped if they already have an unread notice
     for that product.
+
+## Admin rules (phase A6)
+
+- **Products** are never deleted: hide one with `is_active = false`, and stop
+  selling a variant with `product_variants.is_active = false`. The slug is fixed at
+  creation, so links keep working after a rename. A lower price notifies everyone
+  with that product on their wishlist (`price_drop`).
+- **Stock** changes from the admin go through `adjust_stock` with change type
+  `restock` or `adjustment`, `reference_type = manual`, and the admin's id in
+  `created_by`. A CSV import treats the `stock` column as the new total and logs the
+  difference as an `adjustment`.
+- **CSV import** checks every row before writing anything; one bad row means no
+  changes. The columns match `seed/products.csv` (one row per variant).
+- **Deactivating a customer** sets `users.is_active = false` and revokes all their
+  refresh tokens. Their orders, reviews and other rows stay.
+- **Coupons** keep their code for life (past orders refer to it). `usage_limit`
+  cannot be set below `used_count`.
+- **Analytics** is computed from the live tables at request time. IST days are
+  `DATE(created_at + INTERVAL 330 MINUTE)`. Revenue = `orders.total_amount` for
+  orders not cancelled or refunded. A cart counts as abandoned when its status is
+  `abandoned`, or it is still `active` and neither it nor its items changed for 24
+  hours.
+- **Table export** (`GET /api/v1/admin/export/{table}`) streams rows as CSV with UTC
+  times ending in `Z`. `date_from`/`date_to` are IST days, both included, applied to
+  `created_at` or `updated_at`. `users.password_hash` is never exported, and the
+  Alembic and order-number bookkeeping tables are left out.
