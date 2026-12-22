@@ -97,6 +97,34 @@ CUSTOMER_CANCEL_REASONS = ["Ordered by mistake", "Found a better price", "Delive
 RETURN_REASONS = ["Size does not fit", "Damaged in transit", "Not as described", "Quality not as expected"]
 
 
+def compose_review(rng: random.Random, rating: int) -> str:
+    """A review body that fits the stars: an opener, one or two details, maybe a word about the shopper and a closer."""
+    mood = "good" if rating >= 4 else "mixed" if rating == 3 else "bad"
+    if mood == "good":
+        pool = GOOD_DETAILS if rating == 5 else GOOD_DETAILS[:10] + MIXED_DETAILS
+    else:
+        pool = MIXED_DETAILS if mood == "mixed" else BAD_DETAILS
+    parts = [rng.choice(OPENERS[rating]), *rng.sample(pool, rng.choice([1, 2, 2]))]
+    if rng.random() < 0.7:  # a word about the shopper: who it was for, how long, where
+        parts.insert(rng.randint(1, len(parts)), rng.choice([
+            f"Bought it for my {rng.choice(RELATIVES)}.",
+            f"Using it for {rng.randint(2, 9)} {rng.choice(['days', 'weeks'])} now.",
+            f"Delivered to {rng.choice(CITIES)[0]}.",
+        ]))
+    if rng.random() < 0.6:
+        parts.append(rng.choice(CLOSERS[mood]))
+    return " ".join(parts)
+
+
+def review_title(rng: random.Random, rating: int) -> str | None:
+    return rng.choice(TITLES[rating]) if rng.random() < 0.8 else None
+
+
+def shout(body: str) -> str:
+    """The sloppy copy: same text, last full stop swapped for "!!"."""
+    return body.rstrip(".!") + "!!"
+
+
 @dataclass(order=True)
 class Event:
     at: datetime
@@ -127,7 +155,7 @@ class Shop:
         self.seq = itertools.count()
         self.stats = Stats()
         self.delivered_lines: list[tuple[int, int, int, datetime]] = []  # user, product, order_item, delivered
-        self.review_bodies: list[tuple[str, str | None]] = []
+        self.review_bodies: dict[int, list[tuple[str, str | None]]] = {}
         self.reviewed: set[tuple[int, int]] = set()
 
     # ---------- the event queue ----------
@@ -347,27 +375,12 @@ class Shop:
     # ---------- reviews ----------
 
     def _review_text(self, rating: int) -> tuple[str, str | None]:
-        if self.review_bodies and self.rng.random() < COPIED_REVIEW:  # copied from an earlier review
-            body, title = self.rng.choice(self.review_bodies)
-            return (body if self.rng.random() < 0.6 else body.rstrip(".!") + "!!"), title
-        rng = self.rng
-        mood = "good" if rating >= 4 else "mixed" if rating == 3 else "bad"
-        if mood == "good":
-            pool = GOOD_DETAILS if rating == 5 else GOOD_DETAILS[:10] + MIXED_DETAILS
-        else:
-            pool = MIXED_DETAILS if mood == "mixed" else BAD_DETAILS
-        parts = [rng.choice(OPENERS[rating]), *rng.sample(pool, rng.choice([1, 2, 2]))]
-        if rng.random() < 0.7:  # a word about the shopper: who it was for, how long, where
-            parts.insert(rng.randint(1, len(parts)), rng.choice([
-                f"Bought it for my {rng.choice(RELATIVES)}.",
-                f"Using it for {rng.randint(2, 9)} {rng.choice(['days', 'weeks'])} now.",
-                f"Delivered to {rng.choice(CITIES)[0]}.",
-            ]))
-        if rng.random() < 0.6:
-            parts.append(rng.choice(CLOSERS[mood]))
-        body = " ".join(parts)
-        title = self.rng.choice(TITLES[rating]) if self.rng.random() < 0.8 else None
-        self.review_bodies.append((body, title))
+        earlier = self.review_bodies.setdefault(rating, [])
+        if earlier and self.rng.random() < COPIED_REVIEW:  # copied from an earlier review with the same stars
+            body, title = self.rng.choice(earlier)
+            return (body if self.rng.random() < 0.6 else shout(body)), title
+        body, title = compose_review(self.rng, rating), review_title(self.rng, rating)
+        earlier.append((body, title))
         return body, title
 
     def _rating(self) -> int:

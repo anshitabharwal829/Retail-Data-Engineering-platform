@@ -339,7 +339,9 @@ class Simulation:
                 await shop.review(when, shopper.id, None, None, product_id=item.product_id)
         votes = await shop.helpful_votes([s.id for s in members])
 
-        async with SessionLocal() as session:
+        # The wrap-up happens "at" the end of the window too, or it would be dated by the wall clock,
+        # up to an hour after the run's end (ratings touch products.updated_at, LAST_RUN its setting row)
+        async with at(self.end) as session:
             for (product_id,) in (await session.execute(select(Product.id))).all():
                 await reviews.refresh_rating(session, product_id)
             await session.commit()
@@ -374,6 +376,7 @@ class Simulation:
         ratio = await cart_ratio(self.window_start)
         total = sum(statuses.values()) or 1
         result: dict[str, Any] = {
+            "end": self.end,
             "orders": sum(statuses.values()), "statuses": {str(k): v for k, v in statuses.items()},
             "page_views": counts["page_views"], "searches": counts["searches"],
             "zero_result_share": round(counts["zero_results"] / max(counts["searches"], 1) * 100, 1),

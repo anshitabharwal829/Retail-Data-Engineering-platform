@@ -16,7 +16,7 @@ from app.redis_client import redis_client
 from app.services import abandoned_carts
 from commands.seed_catalog import seed_catalog
 from commands.simulate_traffic import SimulatorError, parser, simulate
-from commands.simulator.shop import Shop
+from commands.simulator.shop import OPENERS, TITLES, Shop
 from tests.conftest import run
 
 VALID_STATUSES = {"pending", "confirmed", "processing", "shipped", "delivered", "cancelled",
@@ -73,10 +73,34 @@ def consistent(client, simulated):
                         WHERE o.created_at < p.created_at""") == 0
     assert q(client, """SELECT COUNT(*) FROM order_status_history h JOIN orders o ON o.id = h.order_id
                         WHERE h.created_at < o.created_at""") == 0
-    for table in ("users", "addresses", "wallets", "orders", "order_status_history", "page_views", "search_logs", "reviews", "carts"):
-        assert q(client, f"SELECT COUNT(*) FROM {table} WHERE created_at > UTC_TIMESTAMP(6)") == 0, table
+    assert not later_than_the_run(client, simulated["end"])
     # the API's sweep is running again
     assert not run(client, redis_client.exists, abandoned_carts.PAUSE_KEY)
+
+
+# Dates that are plans rather than events, so they may lie ahead: coupon and sale windows, the order-number day (IST)
+SCHEDULES = {("coupons", "valid_from"), ("coupons", "valid_until"), ("products", "sale_start"), ("products", "sale_end"),
+             ("order_sequences", "day")}
+
+
+def later_than_the_run(client, end) -> list[str]:
+    """Every event time in every table, compared with the end of the simulated window."""
+    async def go():
+        async with SessionLocal() as session:
+            columns = (await session.execute(text(
+                "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE() "
+                "AND data_type IN ('datetime', 'timestamp', 'date') ORDER BY table_name, column_name"))).all()
+            assert len(columns) > 40
+            late = []
+            for table, column in columns:
+                if (table, column) in SCHEDULES:
+                    continue
+                n = await session.scalar(text(f"SELECT COUNT(*) FROM `{table}` WHERE `{column}` > :end"), {"end": end})
+                if n:
+                    late.append(f"{table}.{column}: {n}")
+            return late
+
+    return run(client, go)
 
 
 def events_and_carts(client):
@@ -117,3 +141,12 @@ def test_review_texts_are_mostly_unique_and_some_are_copied():
     repeated = sum(n for n in counts.values() if n > 1) / len(bodies)
     # about 7% copy an earlier review on purpose; chance repeats add only a little on top
     assert 0.05 < repeated < 0.15
+
+
+def test_every_review_text_fits_its_stars_even_when_copied():
+    shop = Shop(random.Random(11), admin_id=1, items=[], weights=[], end=datetime(2026, 12, 22))
+    for _ in range(2000):
+        rating = shop._rating()
+        body, title = shop._review_text(rating)
+        assert title is None or title in TITLES[rating], (rating, title)
+        assert any(body.startswith(opener.rstrip(".!")) for opener in OPENERS[rating]), (rating, body)
