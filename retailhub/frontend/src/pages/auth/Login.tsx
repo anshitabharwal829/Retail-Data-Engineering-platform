@@ -5,7 +5,7 @@ import { useLogin } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import { FormError, FormField } from "@/components/layout/FormField";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { AuthCard } from "@/components/layout/AuthCard";
 import { safeNext } from "@/lib/next";
 import { useAuth } from "@/stores/auth";
 
@@ -28,22 +28,21 @@ export default function Login() {
   }
 
   return (
-    <Card className="mx-auto max-w-sm">
-      <h1 className="mb-6 text-2xl font-semibold">Log in</h1>
+    <AuthCard title="Log in" subtitle="Welcome back — sign in to your RetailHub account.">
       <form onSubmit={onSubmit} className="grid gap-4">
         <FormError message={login.isError ? errorMessage(login.error) : null} />
         <FormField label="Email" id="email" type="email" autoComplete="email" required />
         <FormField label="Password" id="password" type="password" autoComplete="current-password" required />
-        <Button type="submit" disabled={login.isPending}>
+        <Button type="submit" size="lg" disabled={login.isPending}>
           {login.isPending ? "Logging in…" : "Log in"}
         </Button>
       </form>
       <div className="mt-4 flex justify-between text-sm">
-        <Link to="/forgot-password" className="text-brand hover:underline">Forgot password?</Link>
-        <Link to={`/register?next=${encodeURIComponent(next)}`} className="text-brand hover:underline">
+        <Link to="/forgot-password" className="font-semibold text-brand hover:text-brand-800">Forgot password?</Link>
+        <Link to={`/register?next=${encodeURIComponent(next)}`} className="font-semibold text-brand hover:text-brand-800">
           Create account
         </Link>
       </div>
-    </Card>
+    </AuthCard>
   );
 }

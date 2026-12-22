@@ -125,7 +125,17 @@ async def search_products(
 
 # ---------- placeholder product images (no real photos in this project) ----------
 
-PALETTE = ["#4f46e5", "#0891b2", "#059669", "#d97706", "#db2777", "#7c3aed", "#dc2626", "#2563eb"]
+# (backdrop light, backdrop deeper, tile from, tile to): soft studio colours in step with the indigo brand
+PALETTE = [
+    ("#eef2ff", "#e0e7ff", "#6366f1", "#3730a3"),
+    ("#ecfeff", "#cffafe", "#06b6d4", "#0e7490"),
+    ("#ecfdf5", "#d1fae5", "#10b981", "#047857"),
+    ("#fffbeb", "#fde68a", "#f59e0b", "#b45309"),
+    ("#fdf2f8", "#fbcfe8", "#ec4899", "#be185d"),
+    ("#f5f3ff", "#ddd6fe", "#8b5cf6", "#6d28d9"),
+    ("#fff7ed", "#fed7aa", "#f97316", "#c2410c"),
+    ("#f0f9ff", "#bae6fd", "#0ea5e9", "#0369a1"),
+]
 
 
 @router.get("/images/placeholder/{sku}/{number}.svg", include_in_schema=False)
@@ -133,17 +143,31 @@ async def placeholder_image(sku: str, number: int, session: Session):
     name = await session.scalar(select(Product.name).where(Product.sku == sku))
     if name is None:
         raise HTTPException(404, "Image not found")
-    digest = int(hashlib.sha256(f"{sku}/{number}".encode()).hexdigest(), 16)
-    colour = PALETTE[digest % len(PALETTE)]
-    initials = "".join(word[0] for word in name.split()[:2]).upper()
+    # One colour family per product, so every view of it matches; the angle changes per view
+    digest = int(hashlib.sha256(sku.encode()).hexdigest(), 16)
+    light, deep, tile_from, tile_to = PALETTE[digest % len(PALETTE)]
+    tilt = (-8, 6, -3, 10)[number % 4]
+    initials = escape("".join(word[0] for word in name.split()[:2]).upper())
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img">
 <title>{escape(name)}</title>
-<rect width="600" height="600" fill="{colour}"/>
-<circle cx="{150 + digest % 300}" cy="{150 + (digest >> 8) % 300}" r="220" fill="#fff" opacity="0.08"/>
-<text x="300" y="330" font-family="system-ui,sans-serif" font-size="150" font-weight="700"
- fill="#fff" text-anchor="middle">{escape(initials)}</text>
-<text x="300" y="560" font-family="system-ui,sans-serif" font-size="28" fill="#fff"
- opacity="0.8" text-anchor="middle">View {number}</text>
+<defs>
+<radialGradient id="bg" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#fff"/>\
+<stop offset="0.55" stop-color="{light}"/><stop offset="1" stop-color="{deep}"/></radialGradient>
+<linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{tile_from}"/>\
+<stop offset="1" stop-color="{tile_to}"/></linearGradient>
+<linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/>\
+<stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="blur"><feGaussianBlur stdDeviation="14"/></filter>
+</defs>
+<rect width="600" height="600" fill="url(#bg)"/>
+<circle cx="{120 + digest % 360}" cy="{110 + (digest >> 9) % 120}" r="150" fill="{deep}" opacity="0.45"/>
+<ellipse cx="300" cy="470" rx="150" ry="22" fill="#0f172a" opacity="0.18" filter="url(#blur)"/>
+<g transform="rotate({tilt} 300 300)">
+<rect x="170" y="150" width="260" height="300" rx="44" fill="url(#tile)"/>
+<rect x="170" y="150" width="260" height="300" rx="44" fill="url(#shine)"/>
+<text x="300" y="335" font-family="Inter,system-ui,sans-serif" font-size="110" font-weight="800"
+ fill="#fff" text-anchor="middle" letter-spacing="-4">{initials}</text>
+</g>
 </svg>"""
     return Response(
         svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"}

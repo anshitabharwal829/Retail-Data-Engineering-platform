@@ -64,7 +64,13 @@ function renderAt(path: string) {
 describe("checkout", () => {
   it("uses the default address and blocks a wallet that is too small", async () => {
     renderAt("/checkout");
-    expect((await screen.findByRole("radio", { name: /Asha Rao/ })) as HTMLInputElement).toHaveProperty("checked", true);
+    // A saved default address is picked and its step collapses to a summary
+    expect(await screen.findByRole("button", { name: "Change" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /Asha Rao/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getByRole("radio", { name: /Asha Rao/ })).toHaveProperty("checked", true);
+    expect(screen.getByRole("button", { name: /Place order/ })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Deliver here" }));
     fireEvent.click(screen.getByRole("radio", { name: /RetailHub wallet/ }));
     expect(screen.getByText("Not enough balance for this order.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Place order/ })).toHaveProperty("disabled", true);

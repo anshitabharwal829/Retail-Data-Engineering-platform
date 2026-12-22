@@ -50,8 +50,8 @@ export function AddressForm({ onSaved, onCancel }: { onSaved: (address: Address)
       <div className="grid gap-3 sm:grid-cols-3">
         <FormField label="City" id="city" autoComplete="address-level2" required />
         <div className="grid gap-1.5">
-          <label htmlFor="state" className="text-sm font-medium">State</label>
-          <select id="state" name="state" required autoComplete="address-level1" defaultValue="" className="h-10 rounded-md border border-border bg-white px-3 text-sm">
+          <label htmlFor="state" className="text-sm font-medium text-slate-700">State</label>
+          <select id="state" name="state" required autoComplete="address-level1" defaultValue="" className="h-11 rounded-xl border border-border bg-white px-3 text-sm shadow-sm focus-visible:border-brand-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100">
             <option value="" disabled>Choose…</option>
             {STATES.map((s) => <option key={s}>{s}</option>)}
           </select>
@@ -61,7 +61,7 @@ export function AddressForm({ onSaved, onCancel }: { onSaved: (address: Address)
       <div className="flex flex-wrap items-center gap-4 text-sm">
         <label className="flex items-center gap-2">
           Save as
-          <select name="label" defaultValue="home" className="h-8 rounded-md border border-border bg-white px-2">
+          <select name="label" defaultValue="home" className="h-9 rounded-xl border border-border bg-white px-3 shadow-sm">
             <option value="home">Home</option>
             <option value="work">Work</option>
             <option value="other">Other</option>

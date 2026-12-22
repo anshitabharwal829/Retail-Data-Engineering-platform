@@ -1,12 +1,16 @@
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import type { ProductSummary } from "@/types/catalog";
 
 import { ProductCard } from "./ProductCard";
 
-export function ProductGrid({ products }: { products: ProductSummary[] }) {
+const GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4";
+
+export function ProductGrid({ products, className }: { products: ProductSummary[]; className?: string }) {
   return (
-    <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+    <ul className={cn(GRID, className)}>
       {products.map((product) => (
-        <li key={product.id} className="has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand rounded-lg">
+        <li key={product.id} className="rounded-2xl has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 has-[:focus-visible]:ring-offset-2">
           <ProductCard product={product} />
         </li>
       ))}
@@ -14,15 +18,17 @@ export function ProductGrid({ products }: { products: ProductSummary[] }) {
   );
 }
 
-export function ProductGridSkeleton({ count = 8 }: { count?: number }) {
+export function ProductGridSkeleton({ count = 8, className }: { count?: number; className?: string }) {
   return (
-    <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4" aria-hidden>
+    <ul className={cn(GRID, className)} aria-hidden>
       {Array.from({ length: count }, (_, i) => (
-        <li key={i} className="animate-pulse rounded-lg border border-border p-3">
-          <div className="aspect-square rounded-md bg-muted" />
-          <div className="mt-3 h-3 w-1/3 rounded bg-muted" />
-          <div className="mt-2 h-4 w-3/4 rounded bg-muted" />
-          <div className="mt-3 h-4 w-1/4 rounded bg-muted" />
+        <li key={i} className="overflow-hidden rounded-2xl border border-border/70 bg-white">
+          <Skeleton className="aspect-square rounded-none" />
+          <div className="space-y-2 p-4">
+            <Skeleton className="h-3 w-1/3" />
+            <Skeleton className="h-4 w-4/5" />
+            <Skeleton className="mt-4 h-5 w-1/3" />
+          </div>
         </li>
       ))}
     </ul>

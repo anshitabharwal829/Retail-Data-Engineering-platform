@@ -1,4 +1,5 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
+import { Search } from "lucide-react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { useSearch } from "@/api/catalog";
@@ -44,7 +45,8 @@ export function SearchBox() {
   const showList = open && items.length > 0;
 
   return (
-    <form role="search" onSubmit={submit} className="relative w-full max-w-md">
+    <form role="search" onSubmit={submit} className="relative w-full max-w-xl">
+      <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
       <label htmlFor="site-search" className="sr-only">Search products</label>
       <input
         id="site-search"
@@ -64,13 +66,13 @@ export function SearchBox() {
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKeyDown}
-        className="h-10 w-full rounded-full border border-border bg-muted px-4 text-sm focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-brand"
+        className="h-11 w-full rounded-full border border-transparent bg-muted pl-11 pr-4 text-sm transition-all placeholder:text-slate-400 hover:bg-slate-200/60 focus-visible:border-brand-400 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100"
       />
       <ul
         id={listId}
         role="listbox"
         hidden={!showList}
-        className="absolute inset-x-0 top-12 z-20 overflow-hidden rounded-lg border border-border bg-white shadow-lg"
+        className="absolute inset-x-0 top-13 z-50 overflow-hidden rounded-2xl border border-border bg-white p-1.5 shadow-pop"
       >
         {items.map((item, i) => (
           <li
@@ -80,11 +82,11 @@ export function SearchBox() {
             aria-selected={i === active}
             onMouseDown={(e) => e.preventDefault()} // keep focus so the click lands
             onClick={() => navigate(`/product/${item.slug}`)}
-            className={`flex cursor-pointer items-center gap-3 px-3 py-2 text-sm ${i === active ? "bg-muted" : ""}`}
+            className={`flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors hover:bg-brand-50 ${i === active ? "bg-brand-50" : ""}`}
           >
-            {item.image_url && <img src={item.image_url} alt="" className="h-8 w-8 rounded" />}
-            <span className="flex-1">{item.name}</span>
-            <span className="text-muted-foreground">{formatINR(item.price)}</span>
+            {item.image_url && <img src={item.image_url} alt="" className="size-10 rounded-lg object-cover" />}
+            <span className="line-clamp-1 flex-1 font-medium">{item.name}</span>
+            <span className="font-semibold text-brand-800">{formatINR(item.price)}</span>
           </li>
         ))}
       </ul>

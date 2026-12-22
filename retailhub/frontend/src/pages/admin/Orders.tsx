@@ -62,30 +62,30 @@ export default function AdminOrders() {
 
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold">Orders</h1>
+      <h1 className="mb-6 text-3xl font-bold">Orders</h1>
 
-      <div role="tablist" aria-label="Order status" className="mb-4 flex flex-wrap gap-1 border-b border-border">
+      <div role="tablist" aria-label="Order status" className="mb-5 flex flex-wrap gap-1 rounded-2xl bg-white p-1.5 shadow-card ring-1 ring-border/70">
         {[{ value: "", label: "All", count: countAll }, ...STATUSES.map((s) => ({ value: s, label: statusLabel(s), count: data?.status_counts[s] ?? 0 }))].map((tab) => (
           <button
             key={tab.value}
             role="tab"
             aria-selected={status === tab.value}
             onClick={() => set({ status: tab.value })}
-            className={cn("-mb-px border-b-2 px-3 py-2 text-sm", status === tab.value ? "border-brand font-semibold text-brand" : "border-transparent text-muted-foreground hover:text-neutral-900")}
+            className={cn("rounded-xl px-3.5 py-2 text-sm font-medium transition-colors", status === tab.value ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-brand-50 hover:text-brand-800")}
           >
-            {tab.label} <span className="text-xs">({tab.count})</span>
+            {tab.label} <span className="text-xs opacity-75">({tab.count})</span>
           </button>
         ))}
       </div>
 
-      <form onSubmit={applyFilters} className="mb-4 flex flex-wrap items-end gap-3" key={params.toString()}>
+      <form onSubmit={applyFilters} className="mb-5 flex flex-wrap items-end gap-3 rounded-2xl border border-border/70 bg-white p-4 shadow-card" key={params.toString()}>
         <div className="grid gap-1">
           <label htmlFor="q" className="text-xs font-medium">Order number or email</label>
           <Input id="q" name="q" defaultValue={params.get("q") ?? ""} className="w-56" />
         </div>
         <div className="grid gap-1">
           <label htmlFor="payment_method" className="text-xs font-medium">Payment</label>
-          <select id="payment_method" name="payment_method" defaultValue={params.get("payment_method") ?? ""} className="h-10 rounded-md border border-border bg-white px-2 text-sm">
+          <select id="payment_method" name="payment_method" defaultValue={params.get("payment_method") ?? ""} className="h-10 rounded-xl border border-border bg-white px-3 text-sm shadow-sm focus-visible:border-brand-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100">
             {METHODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
@@ -101,11 +101,11 @@ export default function AdminOrders() {
       </form>
 
       {selected.size > 0 && (
-        <form onSubmit={runBulk} className="mb-3 flex flex-wrap items-center gap-3 rounded-md bg-brand/5 p-3 text-sm">
+        <form onSubmit={runBulk} className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-3 text-sm">
           <span>{selected.size} selected</span>
           <label className="flex items-center gap-2">
             Move to
-            <select name="target" className="h-8 rounded-md border border-border bg-white px-2">
+            <select name="target" className="h-9 rounded-xl border border-border bg-white px-3 shadow-sm">
               {BULK_TARGETS.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
             </select>
           </label>
@@ -114,7 +114,7 @@ export default function AdminOrders() {
       )}
       {bulk.isError && <FormError message={errorMessage(bulk.error)} />}
       {results && (
-        <div role="status" className="mb-3 rounded-md border border-border p-3 text-sm">
+        <div role="status" className="mb-3 rounded-2xl border border-border bg-white p-4 text-sm shadow-card">
           <p>{results.filter((r) => r.ok).length} updated, {results.filter((r) => !r.ok).length} not changed.</p>
           <ul className="mt-1 list-disc pl-5 text-danger">
             {results.filter((r) => !r.ok).map((r) => <li key={r.order_number}>{r.order_number}: {r.error}</li>)}
@@ -123,9 +123,9 @@ export default function AdminOrders() {
       )}
 
       {orders.isError && <FormError message={errorMessage(orders.error)} />}
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <div className="overflow-x-auto rounded-2xl border border-border/70 bg-white shadow-card">
         <table className="w-full text-left text-sm">
-          <thead className="bg-muted text-xs uppercase text-muted-foreground">
+          <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <tr>
               <th className="p-3">
                 <input
@@ -146,7 +146,7 @@ export default function AdminOrders() {
           </thead>
           <tbody aria-busy={orders.isFetching}>
             {rows.map((r) => (
-              <tr key={r.order_number} className="border-t border-border">
+              <tr key={r.order_number} className="border-t border-border transition-colors hover:bg-brand-50/40">
                 <td className="p-3">
                   <input
                     type="checkbox"
@@ -160,12 +160,12 @@ export default function AdminOrders() {
                     className="h-4 w-4 accent-brand"
                   />
                 </td>
-                <td className="p-3 font-medium"><Link to={`/admin/orders/${r.order_number}`} className="text-brand hover:underline">{r.order_number}</Link></td>
+                <td className="p-3 font-medium"><Link to={`/admin/orders/${r.order_number}`} className="font-semibold text-brand hover:text-brand-800">{r.order_number}</Link></td>
                 <td className="p-3 whitespace-nowrap">{formatIST(r.created_at)}</td>
                 <td className="p-3">{r.customer_name}<br /><span className="text-xs text-muted-foreground">{r.customer_email}</span></td>
                 <td className="p-3"><StatusBadge status={r.status} /></td>
                 <td className="p-3"><StatusBadge status={r.payment_status} /></td>
-                <td className="p-3 text-right">{formatINR(r.total_amount)}</td>
+                <td className="p-3 text-right font-semibold tabular-nums">{formatINR(r.total_amount)}</td>
               </tr>
             ))}
             {data && rows.length === 0 && (

@@ -12,11 +12,11 @@ const label = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 export function VariantSelector({ variants, selection, onChoose }: Props) {
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-5">
       {optionGroups(variants).map((group) => (
         <fieldset key={group.name}>
-          <legend className="mb-2 text-sm font-medium">
-            {label(group.name)}: <span className="font-normal">{selection[group.name]}</span>
+          <legend className="mb-2.5 text-sm font-semibold text-ink">
+            {label(group.name)}: <span className="font-normal text-muted-foreground">{selection[group.name]}</span>
           </legend>
           <div className="flex flex-wrap gap-2">
             {group.values.map((value) => {
@@ -30,11 +30,13 @@ export function VariantSelector({ variants, selection, onChoose }: Props) {
                   onClick={() => onChoose(group.name, value)}
                   title={state === "sold-out" ? "Out of stock" : state === "unavailable" ? "Not available with your other choices" : undefined}
                   className={cn(
-                    "min-w-12 rounded-md border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-brand",
-                    selected ? "border-brand bg-brand/5 font-medium" : "border-border hover:border-neutral-400",
-                    state !== "available" && "text-muted-foreground",
-                    state === "sold-out" && "line-through",
-                    state === "unavailable" && "border-dashed",
+                    "min-w-14 rounded-full border px-4 py-2 text-sm font-medium transition-all duration-150",
+                    selected
+                      ? "border-brand bg-brand text-white shadow-md shadow-brand/25"
+                      : "border-border bg-white text-ink hover:border-brand-300 hover:bg-brand-50",
+                    !selected && state !== "available" && "text-slate-400",
+                    state === "sold-out" && "line-through decoration-slate-400",
+                    state === "unavailable" && !selected && "border-dashed",
                   )}
                 >
                   {value}

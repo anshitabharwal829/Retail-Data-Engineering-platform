@@ -7,12 +7,21 @@ export function StockBadge({ status, left }: { status: StockStatus; left?: numbe
   return (
     <p
       className={cn(
-        "text-sm font-medium",
+        "inline-flex items-center gap-2 text-sm font-semibold",
         status === "out_of_stock" && "text-danger",
-        status === "low_stock" && "text-amber-700",
-        status === "in_stock" && "text-green-700",
+        status === "low_stock" && "text-warning",
+        status === "in_stock" && "text-success",
       )}
     >
+      <span
+        aria-hidden
+        className={cn(
+          "size-2 rounded-full",
+          status === "out_of_stock" && "bg-danger",
+          status === "low_stock" && "animate-pulse bg-amber-500",
+          status === "in_stock" && "bg-emerald-500",
+        )}
+      />
       {text}
     </p>
   );

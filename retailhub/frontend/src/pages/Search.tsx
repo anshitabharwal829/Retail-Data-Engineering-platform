@@ -1,3 +1,4 @@
+import { PackageSearch } from "lucide-react";
 import { Link } from "react-router";
 
 import { useCategories, useSearch } from "@/api/catalog";
@@ -49,14 +50,14 @@ export default function Search() {
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
         <div>
-          <h1 className="text-2xl font-semibold">{q ? `Results for “${q}”` : "Search"}</h1>
-          {data && <p className="text-muted-foreground">{total} {total === 1 ? "product" : "products"}</p>}
+          <h1 className="text-3xl font-bold text-ink">{q ? `Results for “${q}”` : "Search"}</h1>
+          {data && <p className="mt-1 text-muted-foreground">{total} {total === 1 ? "product" : "products"}</p>}
         </div>
         <SortSelect value={filters.sort} onChange={(sort) => update({ sort })} withRelevance />
       </div>
-      <div className="grid gap-8 md:grid-cols-[220px_1fr]">
+      <div className="grid gap-8 md:grid-cols-[240px_1fr] lg:gap-10">
         <aside aria-label="Filters">
           {category && (
             <p className="mb-4 text-sm">
@@ -79,15 +80,16 @@ export default function Search() {
         <section aria-live="polite" aria-busy={results.isFetching}>
           {results.isError && <FormError message={errorMessage(results.error)} />}
           {results.isPending ? (
-            <ProductGridSkeleton />
+            <ProductGridSkeleton className="lg:grid-cols-3" />
           ) : !data || data.items.length === 0 ? (
-            <div className="rounded-lg bg-muted p-8 text-center">
-              <p className="font-medium">No products found.</p>
+            <div className="rounded-2xl border border-dashed border-border bg-white p-12 text-center">
+              <PackageSearch className="mx-auto size-10 text-slate-300" aria-hidden />
+              <p className="mt-3 font-semibold">No products found.</p>
               <p className="text-sm text-muted-foreground">Check the spelling, or try fewer filters.</p>
             </div>
           ) : (
             <>
-              <ProductGrid products={data.items} />
+              <ProductGrid products={data.items} className="lg:grid-cols-3" />
               <nav aria-label="Pages" className="mt-8 flex justify-center gap-3">
                 {offset > 0 && (
                   <Button asChild variant="outline"><Link to={pageHref(Math.max(0, offset - PAGE))}>Previous</Link></Button>

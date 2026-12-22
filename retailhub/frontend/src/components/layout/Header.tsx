@@ -1,11 +1,17 @@
+import { LayoutDashboard, LogOut, ShoppingCart, Store, User } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 
 import { logout } from "@/api/auth";
 import { useCart } from "@/api/cart";
 import { Button } from "@/components/ui/button";
-import { CategoryNav } from "./CategoryNav";
-import { SearchBox } from "./SearchBox";
 import { useAuth } from "@/stores/auth";
+
+import { CategoryNav } from "./CategoryNav";
+import { Logo } from "./Logo";
+import { SearchBox } from "./SearchBox";
+
+const iconLink =
+  "relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-brand-50 hover:text-brand-800";
 
 export function Header() {
   const { user, status } = useAuth();
@@ -13,49 +19,65 @@ export function Header() {
   const count = useCart().data?.item_count ?? 0;
 
   return (
-    <header className="border-b border-border">
-      <nav className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4" aria-label="Main">
-        <Link to="/" className="text-lg font-bold text-brand">
-          RetailHub
-        </Link>
-        <div className="mx-auto hidden flex-1 justify-center sm:flex">
+    <header className="sticky top-0 z-40 border-b border-border/80 bg-white/85 backdrop-blur-lg supports-[backdrop-filter]:bg-white/75">
+      <nav className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:gap-6 sm:px-6" aria-label="Main">
+        <Logo />
+        <div className="hidden flex-1 justify-center md:flex">
           <SearchBox />
         </div>
-        {user?.role === "admin" && <Link to="/admin" className="text-sm hover:underline">Admin</Link>}
-        {(user?.role === "seller" || user?.role === "admin") && (
-          <Link to="/seller" className="text-sm hover:underline">Seller</Link>
-        )}
-        <Link to="/cart" className="relative text-sm hover:underline" aria-label={`Cart, ${count} ${count === 1 ? "item" : "items"}`}>
-          Cart
-          {count > 0 && (
-            <span aria-hidden className="absolute -right-4 -top-2 rounded-full bg-brand px-1.5 text-xs font-semibold text-white">
-              {count}
-            </span>
-          )}
-        </Link>
-        {user ? (
-          <>
-            <Link to="/account" className="text-sm hover:underline">
-              {user.first_name}
+        <div className="ml-auto flex items-center gap-1 md:ml-0">
+          {user?.role === "admin" && (
+            <Link to="/admin" className={iconLink}>
+              <LayoutDashboard className="size-5" aria-hidden />
+              <span className="hidden lg:inline">Admin</span>
+              <span className="sr-only lg:hidden">Admin</span>
             </Link>
-            <Button variant="outline" size="sm" onClick={() => logout().then(() => navigate("/"))}>
-              Log out
+          )}
+          {(user?.role === "seller" || user?.role === "admin") && (
+            <Link to="/seller" className={iconLink}>
+              <Store className="size-5" aria-hidden />
+              <span className="hidden lg:inline">Seller</span>
+              <span className="sr-only lg:hidden">Seller</span>
+            </Link>
+          )}
+          {user && (
+            <Link to="/account" className={iconLink}>
+              <User className="size-5" aria-hidden />
+              <span className="hidden max-w-24 truncate sm:inline">{user.first_name}</span>
+              <span className="sr-only sm:hidden">{user.first_name}</span>
+            </Link>
+          )}
+          <Link to="/cart" className={iconLink} aria-label={`Cart, ${count} ${count === 1 ? "item" : "items"}`}>
+            <ShoppingCart className="size-5" aria-hidden />
+            <span className="hidden lg:inline">Cart</span>
+            {count > 0 && (
+              <span
+                aria-hidden
+                className="absolute -top-0.5 left-6 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[11px] font-bold text-accent-foreground ring-2 ring-white"
+              >
+                {count > 99 ? "99+" : count}
+              </span>
+            )}
+          </Link>
+          {user ? (
+            <Button variant="ghost" size="icon" title="Log out" aria-label="Log out" onClick={() => logout().then(() => navigate("/"))}>
+              <LogOut />
             </Button>
-          </>
-        ) : (
-          status !== "checking" && (
-            <>
-              <Button asChild variant="ghost" size="sm">
-                <Link to="/login">Log in</Link>
-              </Button>
-              <Button asChild size="sm">
-                <Link to="/register">Sign up</Link>
-              </Button>
-            </>
-          )
-        )}
+          ) : (
+            status !== "checking" && (
+              <div className="ml-1 flex items-center gap-1">
+                <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
+                  <Link to="/login">Log in</Link>
+                </Button>
+                <Button asChild size="sm">
+                  <Link to="/register">Sign up</Link>
+                </Button>
+              </div>
+            )
+          )}
+        </div>
       </nav>
-      <div className="px-4 pb-3 sm:hidden">
+      <div className="px-4 pb-3 md:hidden">
         <SearchBox />
       </div>
       <CategoryNav />

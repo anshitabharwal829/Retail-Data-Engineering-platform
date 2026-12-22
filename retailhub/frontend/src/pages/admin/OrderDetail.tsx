@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 
@@ -8,6 +9,7 @@ import { AddressText } from "@/components/order/AddressForm";
 import { StatusBadge, statusLabel } from "@/components/order/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { formatINR, formatIST } from "@/lib/format";
 import type { OrderStatus } from "@/types/order";
@@ -18,7 +20,13 @@ export default function AdminOrderDetail() {
   const order = useAdminOrder(orderNumber);
   const update = useUpdateOrderStatus();
 
-  if (order.isPending) return <p role="status" className="text-muted-foreground">Loading order…</p>;
+  if (order.isPending)
+    return (
+      <LoadingRegion label="Loading order">
+        <Skeleton className="mb-6 h-9 w-72" />
+        <Skeleton className="h-80 rounded-2xl" />
+      </LoadingRegion>
+    );
   if (order.isError) return <NotFound />;
   const o = order.data;
   const rejecting = (value: string) => o.status === "refund_requested" && value === "delivered";
@@ -33,9 +41,9 @@ export default function AdminOrderDetail() {
 
   return (
     <div className="grid gap-6">
-      <Link to="/admin/orders" className="text-sm text-brand hover:underline">← All orders</Link>
+      <Link to="/admin/orders" className="inline-flex items-center gap-1 text-sm font-semibold text-brand hover:text-brand-800"><ArrowLeft className="size-4" aria-hidden /> All orders</Link>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{o.order_number}</h1>
+        <h1 className="text-3xl font-bold">{o.order_number}</h1>
         <StatusBadge status={o.status} />
         <StatusBadge status={o.payment_status} />
       </div>
@@ -43,9 +51,9 @@ export default function AdminOrderDetail() {
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="grid content-start gap-6">
           <Card>
-            <h2 className="mb-3 font-semibold">Items</h2>
+            <h2 className="mb-3 font-bold">Items</h2>
             <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase text-muted-foreground">
+              <thead className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr><th className="pb-2">Product</th><th className="pb-2">Qty</th><th className="pb-2 text-right">Unit</th><th className="pb-2 text-right">Line total</th></tr>
               </thead>
               <tbody>
@@ -69,7 +77,7 @@ export default function AdminOrderDetail() {
           </Card>
 
           <Card>
-            <h2 className="mb-3 font-semibold">History</h2>
+            <h2 className="mb-3 font-bold">History</h2>
             <ol className="grid gap-2 text-sm">
               {o.history.map((h, i) => (
                 <li key={i} className="flex flex-wrap gap-x-3">
@@ -84,7 +92,7 @@ export default function AdminOrderDetail() {
 
         <div className="grid content-start gap-6">
           <Card>
-            <h2 className="mb-3 font-semibold">Update status</h2>
+            <h2 className="mb-3 font-bold">Update status</h2>
             {o.allowed_next.length === 0 ? (
               <p className="text-sm text-muted-foreground">This order is closed. No more changes are possible.</p>
             ) : (
@@ -93,7 +101,7 @@ export default function AdminOrderDetail() {
                 <fieldset className="grid gap-2">
                   <legend className="mb-1 text-sm">Move to</legend>
                   {o.allowed_next.map((s, i) => (
-                    <label key={s} className="flex items-center gap-2 text-sm">
+                    <label key={s} className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border px-3 py-2 text-sm transition-colors hover:border-brand-200 has-[:checked]:border-brand has-[:checked]:bg-brand-50">
                       <input type="radio" name="status" value={s} defaultChecked={i === 0} className="accent-brand" />
                       {rejecting(s) ? "Delivered (reject the return)" : statusLabel(s)}
                     </label>
@@ -109,7 +117,7 @@ export default function AdminOrderDetail() {
             )}
           </Card>
           <Card className="text-sm">
-            <h2 className="mb-2 font-semibold">Customer</h2>
+            <h2 className="mb-2 font-bold">Customer</h2>
             <p>{o.customer.name}</p>
             <p className="text-muted-foreground">{o.customer.email}</p>
             <h3 className="mb-1 mt-4 font-semibold">Ship to</h3>

@@ -1,3 +1,4 @@
+import { PackageSearch } from "lucide-react";
 import { useParams } from "react-router";
 
 import { useCategories, useProducts } from "@/api/catalog";
@@ -48,15 +49,15 @@ export default function ProductList() {
   return (
     <div>
       <Breadcrumbs trail={trail} current={title} />
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-border pb-6">
         <div>
-          <h1 className="text-2xl font-semibold">{title}</h1>
-          {current?.description && <p className="text-muted-foreground">{current.description}</p>}
+          <h1 className="text-3xl font-bold text-ink">{title}</h1>
+          {current?.description && <p className="mt-1 text-muted-foreground">{current.description}</p>}
         </div>
         <SortSelect value={filters.sort} onChange={(sort) => update({ sort })} />
       </div>
 
-      <div className="grid gap-8 md:grid-cols-[220px_1fr]">
+      <div className="grid gap-8 md:grid-cols-[240px_1fr] lg:gap-10">
         <aside aria-label="Filters">
           <FilterSidebar
             brands={brands}
@@ -67,12 +68,16 @@ export default function ProductList() {
         <section aria-live="polite" aria-busy={products.isFetching}>
           {products.isError && <FormError message={errorMessage(products.error)} />}
           {products.isPending ? (
-            <ProductGridSkeleton />
+            <ProductGridSkeleton className="lg:grid-cols-3" />
           ) : items.length === 0 ? (
-            <p className="rounded-lg bg-muted p-8 text-center">No products match these filters.</p>
+            <div className="rounded-2xl border border-dashed border-border bg-white p-12 text-center">
+              <PackageSearch className="mx-auto size-10 text-slate-300" aria-hidden />
+              <p className="mt-3 font-semibold">No products match these filters.</p>
+              <p className="text-sm text-muted-foreground">Try removing a filter or widening the price range.</p>
+            </div>
           ) : (
             <>
-              <ProductGrid products={items} />
+              <ProductGrid products={items} className="lg:grid-cols-3" />
               {products.hasNextPage && (
                 <div className="mt-8 text-center">
                   <Button variant="outline" onClick={() => products.fetchNextPage()} disabled={products.isFetchingNextPage}>

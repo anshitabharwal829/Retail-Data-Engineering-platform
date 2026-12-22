@@ -5,7 +5,7 @@ import { useRegister } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import { FormError, FormField } from "@/components/layout/FormField";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { AuthCard } from "@/components/layout/AuthCard";
 import { safeNext } from "@/lib/next";
 import { useAuth } from "@/stores/auth";
 
@@ -46,8 +46,7 @@ export default function Register() {
       : null;
 
   return (
-    <Card className="mx-auto max-w-sm">
-      <h1 className="mb-6 text-2xl font-semibold">Create your account</h1>
+    <AuthCard title="Create your account" subtitle="Save addresses, track orders and check out faster.">
       <form onSubmit={onSubmit} className="grid gap-4">
         <FormError message={error} />
         <div className="grid grid-cols-2 gap-3">
@@ -64,14 +63,14 @@ export default function Register() {
           minLength={8}
         />
         <FormField label="Confirm password" id="confirm" type="password" autoComplete="new-password" required />
-        <Button type="submit" disabled={register.isPending}>
+        <Button type="submit" size="lg" disabled={register.isPending}>
           {register.isPending ? "Creating account…" : "Sign up"}
         </Button>
       </form>
       <p className="mt-4 text-sm">
         Already have an account?{" "}
-        <Link to={`/login?next=${encodeURIComponent(next)}`} className="text-brand hover:underline">Log in</Link>
+        <Link to={`/login?next=${encodeURIComponent(next)}`} className="font-semibold text-brand hover:text-brand-800">Log in</Link>
       </p>
-    </Card>
+    </AuthCard>
   );
 }

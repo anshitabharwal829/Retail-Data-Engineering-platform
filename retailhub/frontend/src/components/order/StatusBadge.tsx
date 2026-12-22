@@ -2,17 +2,17 @@ import { cn } from "@/lib/utils";
 import type { OrderStatus, PaymentStatus } from "@/types/order";
 
 const TONE: Record<string, string> = {
-  pending: "bg-amber-100 text-amber-900",
-  confirmed: "bg-blue-100 text-blue-900",
-  processing: "bg-indigo-100 text-indigo-900",
-  shipped: "bg-violet-100 text-violet-900",
-  delivered: "bg-green-100 text-green-900",
-  paid: "bg-green-100 text-green-900",
-  cancelled: "bg-neutral-200 text-neutral-800",
-  failed: "bg-red-100 text-red-900",
-  refund_requested: "bg-orange-100 text-orange-900",
-  returned: "bg-orange-100 text-orange-900",
-  refunded: "bg-neutral-200 text-neutral-800",
+  pending: "bg-amber-50 text-amber-800 ring-amber-200",
+  confirmed: "bg-sky-50 text-sky-800 ring-sky-200",
+  processing: "bg-brand-50 text-brand-800 ring-brand-200",
+  shipped: "bg-violet-50 text-violet-800 ring-violet-200",
+  delivered: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  paid: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  cancelled: "bg-slate-100 text-slate-700 ring-slate-200",
+  failed: "bg-red-50 text-red-800 ring-red-200",
+  refund_requested: "bg-orange-50 text-orange-800 ring-orange-200",
+  returned: "bg-orange-50 text-orange-800 ring-orange-200",
+  refunded: "bg-slate-100 text-slate-700 ring-slate-200",
 };
 
 export const statusLabel = (status: string) => {
@@ -22,7 +22,8 @@ export const statusLabel = (status: string) => {
 
 export function StatusBadge({ status }: { status: OrderStatus | PaymentStatus }) {
   return (
-    <span className={cn("inline-block rounded-full px-2.5 py-0.5 text-xs font-medium", TONE[status] ?? "bg-muted")}>
+    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset", TONE[status] ?? "bg-muted ring-border")}>
+      <span aria-hidden className="size-1.5 rounded-full bg-current opacity-70" />
       {statusLabel(status)}
     </span>
   );

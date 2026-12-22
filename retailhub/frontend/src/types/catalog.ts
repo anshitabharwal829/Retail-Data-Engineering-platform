@@ -24,6 +24,9 @@ export interface ProductSummary {
   image_url: string | null;
   in_stock: boolean;
   is_featured: boolean;
+  /** Filled in once reviews exist (phase A5); the card shows stars only then. */
+  rating_average?: number | null;
+  rating_count?: number | null;
 }
 
 export interface FacetValue {

@@ -1,8 +1,9 @@
+import { SlidersHorizontal } from "lucide-react";
 import { type FormEvent } from "react";
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { useFilterParams } from "@/hooks/useFilterParams";
 import type { FacetValue } from "@/types/catalog";
@@ -32,18 +33,20 @@ export function FilterSidebar({ brands, categories, state }: Props) {
   const active = filters.brand.length > 0 || filters.min_price || filters.max_price || filters.in_stock;
 
   return (
-    <details open className="group rounded-lg border border-border p-4 md:border-0 md:p-0">
-      <summary className="cursor-pointer font-semibold md:hidden">Filters</summary>
-      <div className="mt-4 grid gap-6 md:mt-0">
+    <details open className="group rounded-2xl border border-border/70 bg-white p-5 shadow-card md:sticky md:top-36">
+      <summary className="flex cursor-pointer items-center gap-2 font-semibold md:pointer-events-none md:mb-1 md:list-none">
+        <SlidersHorizontal className="size-4 text-brand" aria-hidden /> Filters
+      </summary>
+      <div className="mt-4 grid gap-6 divide-y divide-border [&>*:not(:first-child)]:pt-5">
         {categories && categories.length > 0 && (
           <section>
-            <h2 className="mb-2 text-sm font-semibold">Category</h2>
+            <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Category</h2>
             <ul className="grid gap-1 text-sm">
               {categories.map((c) => (
                 <li key={c.slug}>
-                  <Link to={c.href} className="hover:underline">
+                  <Link to={c.href} className="flex justify-between rounded-lg px-2 py-1.5 -mx-2 text-slate-700 transition-colors hover:bg-brand-50 hover:text-brand-800">
                     {c.name}
-                    {c.count !== undefined && <span className="text-muted-foreground"> ({c.count})</span>}
+                    {c.count !== undefined && <span className="text-xs text-muted-foreground"> ({c.count})</span>}
                   </Link>
                 </li>
               ))}
@@ -52,17 +55,17 @@ export function FilterSidebar({ brands, categories, state }: Props) {
         )}
 
         <section>
-          <h2 className="mb-2 text-sm font-semibold">Price (₹)</h2>
+          <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Price (₹)</h2>
           {/* key resets the inputs when the URL changes, e.g. after "Clear all" */}
           <form key={`${filters.min_price}-${filters.max_price}`} onSubmit={applyPrice} className="grid gap-2">
             <div className="flex items-end gap-2">
               <div className="grid gap-1">
                 <Label htmlFor="min_price" className="text-xs">Min</Label>
-                <Input id="min_price" name="min_price" type="number" min={0} inputMode="numeric" defaultValue={filters.min_price} />
+                <Input className="h-10" id="min_price" name="min_price" type="number" min={0} inputMode="numeric" defaultValue={filters.min_price} />
               </div>
               <div className="grid gap-1">
                 <Label htmlFor="max_price" className="text-xs">Max</Label>
-                <Input id="max_price" name="max_price" type="number" min={0} inputMode="numeric" defaultValue={filters.max_price} />
+                <Input className="h-10" id="max_price" name="max_price" type="number" min={0} inputMode="numeric" defaultValue={filters.max_price} />
               </div>
             </div>
             <Button type="submit" variant="outline" size="sm">Apply price</Button>
@@ -71,29 +74,29 @@ export function FilterSidebar({ brands, categories, state }: Props) {
 
         {brands.length > 0 && (
           <fieldset>
-            <legend className="mb-2 text-sm font-semibold">Brand</legend>
+            <legend className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Brand</legend>
             <div className="grid gap-1.5">
               {brands.map((b) => (
-                <label key={b.value} className="flex items-center gap-2 text-sm">
+                <label key={b.value} className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700 hover:text-ink">
                   <input
                     type="checkbox"
                     checked={filters.brand.includes(b.value)}
                     onChange={() => toggleBrand(b.value)}
-                    className="h-4 w-4 accent-brand"
+                    className="size-4 rounded accent-brand"
                   />
-                  {b.value} <span className="text-muted-foreground">({b.count})</span>
+                  <span className="flex-1">{b.value}</span> <span className="text-xs text-muted-foreground">({b.count})</span>
                 </label>
               ))}
             </div>
           </fieldset>
         )}
 
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium">
           <input
             type="checkbox"
             checked={filters.in_stock}
             onChange={(e) => update({ in_stock: e.target.checked ? "1" : null })}
-            className="h-4 w-4 accent-brand"
+            className="size-4 rounded accent-brand"
           />
           In stock only
         </label>
@@ -114,18 +117,14 @@ export function FilterSidebar({ brands, categories, state }: Props) {
 
 export function SortSelect({ value, onChange, withRelevance = false }: { value: string; onChange: (v: string) => void; withRelevance?: boolean }) {
   return (
-    <label className="flex items-center gap-2 text-sm">
+    <label className="flex items-center gap-2 text-sm font-medium text-slate-600">
       Sort by
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-9 rounded-md border border-border bg-white px-2"
-      >
+      <Select value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-auto">
         {withRelevance && <option value="">Best match</option>}
         <option value={withRelevance ? "newest" : ""}>Newest</option>
         <option value="price_asc">Price: low to high</option>
         <option value="price_desc">Price: high to low</option>
-      </select>
+      </Select>
     </label>
   );
 }
