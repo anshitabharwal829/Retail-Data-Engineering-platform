@@ -1,17 +1,18 @@
 import logging
 
 from fastapi import Depends, FastAPI, HTTPException
-from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.database import get_session
+from app.redis_client import redis_client
+from app.routers import auth, users
 
 logger = logging.getLogger("uvicorn.error")
-redis_client = Redis.from_url(settings.redis_url, socket_timeout=2)
 
 app = FastAPI(title="RetailHub API", version="0.1.0")
+app.include_router(auth.router)
+app.include_router(users.router)
 
 
 @app.get("/api/v1/health")

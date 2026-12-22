@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings
 from sqlalchemy.engine import URL
 
@@ -11,6 +12,12 @@ class Settings(BaseSettings):
     mysql_user: str = "retailhub"
     mysql_password: str = ""
     redis_url: str = "redis://localhost:6379/0"
+    jwt_secret: str = Field(min_length=32)  # no default: the app refuses to start without it
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    cookie_secure: bool = True  # docker-compose turns this off for http://localhost
+    dev_mode: bool = False
+    seed_password: str = ""
 
     @property
     def database_url(self) -> URL:

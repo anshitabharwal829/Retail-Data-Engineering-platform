@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A0 (project skeleton).**
+**Current phase: A1 (accounts and login).**
 
 ## Setup
 
@@ -25,18 +25,35 @@ docker compose up --build
 
 If a port is already in use, change it in `.env`.
 
+## Development accounts
+
+```bash
+docker compose exec backend python -m commands.seed_users
+```
+
+This creates `admin@example.com`, `seller@example.com` and `customer@example.com`,
+all with the `SEED_PASSWORD` from your `.env`. New sign-ups are always customers.
+
+Forgot-password is a mock: the reset link is written to the backend log
+(`docker compose logs backend`) instead of being emailed.
+
 ## Common commands
 
 ```bash
 docker compose exec backend pytest -p no:cacheprovider   # backend tests
+docker compose exec frontend npm test                    # frontend tests
 docker compose exec backend alembic upgrade head         # apply migrations (also runs on start)
 docker compose exec backend alembic check                # models and migrations agree?
 docker compose down                                      # stop (data is kept)
 docker compose down -v                                   # stop and delete the database
 ```
 
-After changing `frontend/package.json`, run `docker compose up --build -V`
-so the container's `node_modules` is rebuilt.
+After changing `frontend/package.json` or `frontend/vite.config.ts`, run
+`docker compose up -d --build frontend`.
+
+Tests use their own database (`retailhub_test`) and Redis database 15, so they
+never touch your development data. That database is created the first time
+MySQL starts with an empty volume.
 
 MySQL only reads the passwords the first time it creates its data volume.
 If you change them later, run `docker compose down -v` first.
