@@ -1,13 +1,10 @@
-const inr = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 0,
-});
+const whole = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const paise = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
 
-/** "129900.00" -> "₹1,29,900" (Indian digit grouping). */
+/** "129900.00" -> "₹1,29,900" (Indian digit grouping); paise always show two digits: "₹1,199.20". */
 export function formatINR(amount: string | number): string {
-  return inr.format(Number(amount));
+  const n = Number(amount);
+  return Number.isInteger(n) ? whole.format(n) : paise.format(n);
 }
 
 const ist = new Intl.DateTimeFormat("en-IN", {

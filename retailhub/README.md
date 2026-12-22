@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A4 (order management).**
+**Current phase: A4 (order management), plus a UI restyle.**
 
 ## Setup
 
@@ -103,3 +103,14 @@ MySQL starts with an empty volume.
 
 MySQL only reads the passwords the first time it creates its data volume.
 If you change them later, run `docker compose down -v` first.
+
+## Look and feel
+
+- **Colours:** deep indigo (`brand-*`) for primary actions, warm amber (`accent`) for highlights and "Buy now",
+  coral (`sale`) for discounts. All tokens live in `frontend/src/index.css` under `@theme`.
+- **Type:** Inter, bundled locally with `@fontsource-variable/inter` (no Google Fonts request).
+- **Icons:** `lucide-react`.
+- **Building blocks** in `frontend/src/components/ui/`: Button (default, accent, outline, ghost, soft, danger),
+  Badge, Skeleton, QuantityStepper, StarRating (renders only when real reviews exist), Toaster.
+- If you add a frontend package, rebuild the container so its own `node_modules` gets it:
+  `docker compose up -d --build frontend`.

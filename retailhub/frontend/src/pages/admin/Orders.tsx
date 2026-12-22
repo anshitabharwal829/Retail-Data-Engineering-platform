@@ -81,7 +81,7 @@ export default function AdminOrders() {
       <form onSubmit={applyFilters} className="mb-5 flex flex-wrap items-end gap-3 rounded-2xl border border-border/70 bg-white p-4 shadow-card" key={params.toString()}>
         <div className="grid gap-1">
           <label htmlFor="q" className="text-xs font-medium">Order number or email</label>
-          <Input id="q" name="q" defaultValue={params.get("q") ?? ""} className="w-56" />
+          <Input id="q" name="q" defaultValue={params.get("q") ?? ""} className="h-10 w-56" />
         </div>
         <div className="grid gap-1">
           <label htmlFor="payment_method" className="text-xs font-medium">Payment</label>
@@ -91,11 +91,11 @@ export default function AdminOrders() {
         </div>
         <div className="grid gap-1">
           <label htmlFor="date_from" className="text-xs font-medium">From (IST)</label>
-          <Input id="date_from" name="date_from" type="date" defaultValue={params.get("date_from") ?? ""} />
+          <Input id="date_from" name="date_from" type="date" defaultValue={params.get("date_from") ?? ""} className="h-10" />
         </div>
         <div className="grid gap-1">
           <label htmlFor="date_to" className="text-xs font-medium">To (IST)</label>
-          <Input id="date_to" name="date_to" type="date" defaultValue={params.get("date_to") ?? ""} />
+          <Input id="date_to" name="date_to" type="date" defaultValue={params.get("date_to") ?? ""} className="h-10" />
         </div>
         <Button type="submit" variant="outline">Filter</Button>
       </form>

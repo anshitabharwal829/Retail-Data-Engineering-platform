@@ -48,16 +48,18 @@ export function Header() {
             </Link>
           )}
           <Link to="/cart" className={iconLink} aria-label={`Cart, ${count} ${count === 1 ? "item" : "items"}`}>
-            <ShoppingCart className="size-5" aria-hidden />
-            <span className="hidden lg:inline">Cart</span>
-            {count > 0 && (
-              <span
-                aria-hidden
-                className="absolute -top-0.5 left-6 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[11px] font-bold text-accent-foreground ring-2 ring-white"
-              >
-                {count > 99 ? "99+" : count}
-              </span>
-            )}
+            <span className="relative">
+              <ShoppingCart className="size-5" aria-hidden />
+              {count > 0 && (
+                <span
+                  aria-hidden
+                  className="absolute -right-2.5 -top-2.5 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[11px] font-bold text-accent-foreground ring-2 ring-white"
+                >
+                  {count > 99 ? "99+" : count}
+                </span>
+              )}
+            </span>
+            <span className="hidden lg:ml-1 lg:inline">Cart</span>
           </Link>
           {user ? (
             <Button variant="ghost" size="icon" title="Log out" aria-label="Log out" onClick={() => logout().then(() => navigate("/"))}>
