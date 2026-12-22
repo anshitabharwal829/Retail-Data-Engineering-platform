@@ -1,0 +1,219 @@
+[
+  {
+    "name": "Electronics",
+    "slug": "electronics",
+    "description": "Phones, audio and computing",
+    "parent": null,
+    "display_order": 0
+  },
+  {
+    "name": "Mobiles",
+    "slug": "electronics-mobiles",
+    "description": "Smartphones and accessories",
+    "parent": "electronics",
+    "display_order": 0
+  },
+  {
+    "name": "Audio",
+    "slug": "electronics-audio",
+    "description": "Headphones and speakers",
+    "parent": "electronics",
+    "display_order": 1
+  },
+  {
+    "name": "Computing",
+    "slug": "electronics-computing",
+    "description": "Laptops and peripherals",
+    "parent": "electronics",
+    "display_order": 2
+  },
+  {
+    "name": "Clothing",
+    "slug": "clothing",
+    "description": "Everyday and festive wear",
+    "parent": null,
+    "display_order": 1
+  },
+  {
+    "name": "Men",
+    "slug": "clothing-men",
+    "description": "Menswear",
+    "parent": "clothing",
+    "display_order": 0
+  },
+  {
+    "name": "Women",
+    "slug": "clothing-women",
+    "description": "Womenswear",
+    "parent": "clothing",
+    "display_order": 1
+  },
+  {
+    "name": "Books",
+    "slug": "books",
+    "description": "Stories and knowledge",
+    "parent": null,
+    "display_order": 2
+  },
+  {
+    "name": "Fiction",
+    "slug": "books-fiction",
+    "description": "Novels and short stories",
+    "parent": "books",
+    "display_order": 0
+  },
+  {
+    "name": "Non-fiction",
+    "slug": "books-non-fiction",
+    "description": "Biography, science and more",
+    "parent": "books",
+    "display_order": 1
+  },
+  {
+    "name": "Home & Kitchen",
+    "slug": "home-kitchen",
+    "description": "Cook, store and decorate",
+    "parent": null,
+    "display_order": 3
+  },
+  {
+    "name": "Cookware",
+    "slug": "home-kitchen-cookware",
+    "description": "Pots, pans and tools",
+    "parent": "home-kitchen",
+    "display_order": 0
+  },
+  {
+    "name": "Decor",
+    "slug": "home-kitchen-decor",
+    "description": "Lamps, cushions and art",
+    "parent": "home-kitchen",
+    "display_order": 1
+  },
+  {
+    "name": "Beauty",
+    "slug": "beauty",
+    "description": "Skincare and makeup",
+    "parent": null,
+    "display_order": 4
+  },
+  {
+    "name": "Skincare",
+    "slug": "beauty-skincare",
+    "description": null,
+    "parent": "beauty",
+    "display_order": 0
+  },
+  {
+    "name": "Makeup",
+    "slug": "beauty-makeup",
+    "description": null,
+    "parent": "beauty",
+    "display_order": 1
+  },
+  {
+    "name": "Sports",
+    "slug": "sports",
+    "description": "Fitness and outdoors",
+    "parent": null,
+    "display_order": 5
+  },
+  {
+    "name": "Fitness",
+    "slug": "sports-fitness",
+    "description": "Gym and yoga",
+    "parent": "sports",
+    "display_order": 0
+  },
+  {
+    "name": "Outdoor",
+    "slug": "sports-outdoor",
+    "description": "Cycling, hiking and cricket",
+    "parent": "sports",
+    "display_order": 1
+  },
+  {
+    "name": "Toys",
+    "slug": "toys",
+    "description": "Play and learn",
+    "parent": null,
+    "display_order": 6
+  },
+  {
+    "name": "Board Games",
+    "slug": "toys-board-games",
+    "description": null,
+    "parent": "toys",
+    "display_order": 0
+  },
+  {
+    "name": "Building Sets",
+    "slug": "toys-building-sets",
+    "description": null,
+    "parent": "toys",
+    "display_order": 1
+  },
+  {
+    "name": "Grocery",
+    "slug": "grocery",
+    "description": "Pantry staples",
+    "parent": null,
+    "display_order": 7
+  },
+  {
+    "name": "Snacks",
+    "slug": "grocery-snacks",
+    "description": null,
+    "parent": "grocery",
+    "display_order": 0
+  },
+  {
+    "name": "Beverages",
+    "slug": "grocery-beverages",
+    "description": "Tea, coffee and drinks",
+    "parent": "grocery",
+    "display_order": 1
+  },
+  {
+    "name": "Health",
+    "slug": "health",
+    "description": "Wellness essentials",
+    "parent": null,
+    "display_order": 8
+  },
+  {
+    "name": "Supplements",
+    "slug": "health-supplements",
+    "description": null,
+    "parent": "health",
+    "display_order": 0
+  },
+  {
+    "name": "Personal Care",
+    "slug": "health-personal-care",
+    "description": null,
+    "parent": "health",
+    "display_order": 1
+  },
+  {
+    "name": "Stationery",
+    "slug": "stationery",
+    "description": "Write, draw and organise",
+    "parent": null,
+    "display_order": 9
+  },
+  {
+    "name": "Notebooks",
+    "slug": "stationery-notebooks",
+    "description": null,
+    "parent": "stationery",
+    "display_order": 0
+  },
+  {
+    "name": "Writing",
+    "slug": "stationery-writing",
+    "description": "Pens and pencils",
+    "parent": "stationery",
+    "display_order": 1
+  }
+]

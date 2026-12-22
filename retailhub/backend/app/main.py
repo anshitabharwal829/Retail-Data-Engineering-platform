@@ -6,13 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.redis_client import redis_client
-from app.routers import auth, users
+from app.routers import auth, catalog, users
 
 logger = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="RetailHub API", version="0.1.0")
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(catalog.router)
 
 
 @app.get("/api/v1/health")

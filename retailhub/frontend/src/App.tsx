@@ -13,6 +13,9 @@ import ResetPassword from "@/pages/auth/ResetPassword";
 import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
 import Placeholder from "@/pages/Placeholder";
+import ProductDetail from "@/pages/ProductDetail";
+import ProductList from "@/pages/ProductList";
+import Search from "@/pages/Search";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
@@ -23,6 +26,10 @@ export function AppRoutes() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
+        <Route path="products" element={<ProductList />} />
+        <Route path="category/:slug" element={<ProductList />} />
+        <Route path="product/:slug" element={<ProductDetail />} />
+        <Route path="search" element={<Search />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
         <Route path="forgot-password" element={<ForgotPassword />} />

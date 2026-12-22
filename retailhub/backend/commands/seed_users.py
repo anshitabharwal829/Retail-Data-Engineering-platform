@@ -38,8 +38,10 @@ async def seed_users() -> None:
 
 
 async def main() -> None:
-    await seed_users()
-    await engine.dispose()
+    try:
+        await seed_users()
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

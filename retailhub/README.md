@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A1 (accounts and login).**
+**Current phase: A2 (product catalogue and search).**
 
 ## Setup
 
@@ -22,8 +22,26 @@ docker compose up --build
 | Health / readiness | http://localhost:8000/api/v1/health, `/api/v1/ready` |
 | MySQL | `127.0.0.1:3307` |
 | Redis | `127.0.0.1:6380` |
+| Meilisearch | http://localhost:7700 (search engine, key `MEILI_MASTER_KEY`) |
 
 If a port is already in use, change it in `.env`.
+
+## Load the catalogue
+
+```bash
+docker compose exec backend python -m commands.seed_catalog
+```
+
+This loads 31 categories and 62 products (166 variants) from `seed/`, creates the
+dev accounts below, and builds the search index. Running it again adds only what
+is missing. Brands and products are made up. To change the seed files, edit and run
+`python seed/generate.py seed` (same output every time).
+
+If search results look out of date, rebuild the index from MySQL:
+
+```bash
+docker compose exec backend python -m commands.reindex_search
+```
 
 ## Development accounts
 
@@ -51,7 +69,9 @@ docker compose down -v                                   # stop and delete the d
 After changing `frontend/package.json` or `frontend/vite.config.ts`, run
 `docker compose up -d --build frontend`.
 
-Tests use their own database (`retailhub_test`) and Redis database 15, so they
+See [docs/DATABASE.md](docs/DATABASE.md) for the tables and the price and stock rules.
+
+Tests use their own database (`retailhub_test`), Redis database 15 and search index `products_test`, so they
 never touch your development data. That database is created the first time
 MySQL starts with an empty volume.
 

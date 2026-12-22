@@ -9,6 +9,7 @@ os.environ["REDIS_URL"] = os.environ.get("REDIS_URL", "redis://localhost:6379/0"
 os.environ.setdefault("JWT_SECRET", "test-only-secret-that-is-long-enough-123")
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["DEV_MODE"] = "true"
+os.environ["MEILI_INDEX"] = "products_test"
 
 import pytest
 from alembic import command
@@ -40,6 +41,11 @@ async def _wipe():
         await session.execute(text("SET FOREIGN_KEY_CHECKS=1"))
         await session.commit()
     await redis_client.flushdb()
+
+
+def run(client, async_fn, *args):
+    """Run database code on the test client's event loop."""
+    return client.portal.call(async_fn, *args)
 
 
 @pytest.fixture(autouse=True)

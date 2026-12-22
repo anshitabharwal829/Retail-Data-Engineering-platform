@@ -2,6 +2,8 @@ import { Link, useNavigate } from "react-router";
 
 import { logout } from "@/api/auth";
 import { Button } from "@/components/ui/button";
+import { CategoryNav } from "./CategoryNav";
+import { SearchBox } from "./SearchBox";
 import { useAuth } from "@/stores/auth";
 
 export function Header() {
@@ -11,9 +13,12 @@ export function Header() {
   return (
     <header className="border-b border-border">
       <nav className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4" aria-label="Main">
-        <Link to="/" className="mr-auto text-lg font-bold text-brand">
+        <Link to="/" className="text-lg font-bold text-brand">
           RetailHub
         </Link>
+        <div className="mx-auto hidden flex-1 justify-center sm:flex">
+          <SearchBox />
+        </div>
         {user?.role === "admin" && <Link to="/admin" className="text-sm hover:underline">Admin</Link>}
         {(user?.role === "seller" || user?.role === "admin") && (
           <Link to="/seller" className="text-sm hover:underline">Seller</Link>
@@ -40,6 +45,10 @@ export function Header() {
           )
         )}
       </nav>
+      <div className="px-4 pb-3 sm:hidden">
+        <SearchBox />
+      </div>
+      <CategoryNav />
     </header>
   );
 }

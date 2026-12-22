@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = True  # docker-compose turns this off for http://localhost
     dev_mode: bool = False
     seed_password: str = ""
+    meili_url: str = "http://localhost:7700"
+    meili_master_key: str = ""
+    meili_index: str = "products"
+    seed_dir: str = "/seed"
 
     @property
     def database_url(self) -> URL:

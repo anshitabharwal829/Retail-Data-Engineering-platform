@@ -30,6 +30,20 @@ services:
       timeout: 3s
       retries: 10
 
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.2
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    ports: ["127.0.0.1:${MEILI_PORT:-7700}:7700"]
+    volumes: [meili_data:/meili_data]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7700/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   backend:
     build: ./backend
     environment:
@@ -42,11 +56,17 @@ services:
       COOKIE_SECURE: "false"
       DEV_MODE: "true"
       SEED_PASSWORD: ${SEED_PASSWORD:-}
+      SEED_DIR: /seed
+      MEILI_URL: http://meilisearch:7700
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
     ports: ["127.0.0.1:${BACKEND_PORT:-8000}:8000"]
-    volumes: [./backend:/app]
+    volumes:
+      - ./backend:/app
+      - ./seed:/seed:ro
     depends_on:
       mysql: {condition: service_healthy}
       redis: {condition: service_healthy}
+      meilisearch: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/ready')"]
       interval: 5s
@@ -68,3 +88,4 @@ services:
 
 volumes:
   mysql_data:
+  meili_data:
