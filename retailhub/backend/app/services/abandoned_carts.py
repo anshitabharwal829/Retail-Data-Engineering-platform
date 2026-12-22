@@ -12,8 +12,9 @@ reactivates it. abandoned_at stays set, so a cart that later converts shows up a
 import asyncio
 import logging
 from datetime import datetime, timedelta
+from typing import Any, cast
 
-from sqlalchemy import and_, exists, select, update
+from sqlalchemy import CursorResult, and_, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import SessionLocal
@@ -41,7 +42,7 @@ async def mark_abandoned(session: AsyncSession, now: datetime | None = None) -> 
         .values(status=CartStatus.ABANDONED, abandoned_at=now)
         .execution_options(synchronize_session=False)
     )
-    return result.rowcount
+    return cast(CursorResult[Any], result).rowcount
 
 
 async def sweep_forever(every: float = SWEEP_EVERY_SECONDS) -> None:

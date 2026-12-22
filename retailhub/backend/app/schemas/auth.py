@@ -1,9 +1,8 @@
-from datetime import datetime
 
-from app.schemas.common import UTCDateTime
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models import UserRole
+from app.schemas.common import UTCDateTime
 
 
 def check_password(value: str) -> str:

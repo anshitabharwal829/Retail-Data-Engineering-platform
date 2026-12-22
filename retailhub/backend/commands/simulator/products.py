@@ -80,7 +80,7 @@ def variants_for(rng: random.Random, style: str, base: Decimal) -> list[tuple[st
 async def top_up(rng: random.Random, target: int, seller_id: int, before: datetime) -> int:
     """Add products until there are `target` active ones. Created over the 6 months before `before`."""
     async with at(before) as session:
-        existing = await session.scalar(select(func.count()).select_from(Product).where(Product.is_active))
+        existing = await session.scalar(select(func.count()).select_from(Product).where(Product.is_active)) or 0
         categories = list(await session.scalars(select(Category).where(Category.is_active)))
         names = set(await session.scalars(select(Product.name)))
         skus = set(await session.scalars(select(Product.sku)))

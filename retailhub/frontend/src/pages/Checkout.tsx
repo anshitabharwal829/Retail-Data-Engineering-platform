@@ -8,7 +8,7 @@ import { errorMessage } from "@/api/client";
 import { useAddresses, usePlaceOrder, useWallet } from "@/api/orders";
 import { CheckoutSteps } from "@/components/cart/CheckoutSteps";
 import { PriceSummary } from "@/components/cart/PriceSummary";
-import { FormError } from "@/components/layout/FormField";
+import { FieldError, FormError } from "@/components/layout/FormField";
 import { AddressForm, AddressText } from "@/components/order/AddressForm";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import { formatINR } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { cardNumberSchema, check } from "@/lib/validation";
 import type { Address, PaymentMethod } from "@/types/order";
 
 const METHODS: { value: PaymentMethod; label: string; hint: string; icon: LucideIcon }[] = [
@@ -68,6 +69,7 @@ export default function Checkout() {
   const [editingAddress, setEditingAddress] = useState(false);
   const [method, setMethod] = useState<PaymentMethod>("cod");
   const [card, setCard] = useState("");
+  const [cardTouched, setCardTouched] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // One key per attempt: a double click or retry cannot create a second order
   const [attemptKey, setAttemptKey] = useState(newKey);
@@ -85,7 +87,9 @@ export default function Checkout() {
   const totals = cart.data.totals;
   const balance = Number(wallet.data?.balance ?? 0);
   const walletShort = method === "wallet_mock" && balance < Number(totals.total);
-  const ready = !onAddressStep && addressId !== null && cart.data.can_checkout && !walletShort && (method !== "card_mock" || card.replace(/\D/g, "").length >= 12);
+  const cardCheck = check(cardNumberSchema, card);
+  const cardError = cardTouched && !cardCheck.ok ? cardCheck.errors.form : undefined;
+  const ready = !onAddressStep && addressId !== null && cart.data.can_checkout && !walletShort && (method !== "card_mock" || cardCheck.ok);
 
   function submit() {
     if (addressId === null) return;
@@ -96,7 +100,7 @@ export default function Checkout() {
         input: {
           shipping_address_id: addressId,
           payment_method: method,
-          card_number: method === "card_mock" ? card : undefined,
+          card_number: method === "card_mock" && cardCheck.ok ? cardCheck.data : undefined,
           expected_total: totals.total,
         },
       },
@@ -204,7 +208,20 @@ export default function Checkout() {
               {method === "card_mock" && (
                 <div className="mt-4 grid max-w-sm gap-1.5">
                   <label htmlFor="card" className="text-sm font-medium text-slate-700">Card number</label>
-                  <Input id="card" inputMode="numeric" autoComplete="off" value={card} onChange={(e) => setCard(e.target.value)} placeholder="4111 1111 1111 1111" maxLength={23} className="font-mono tracking-wider" />
+                  <Input
+                    id="card"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={card}
+                    onChange={(e) => setCard(e.target.value)}
+                    onBlur={() => setCardTouched(card.trim() !== "")}
+                    placeholder="4111 1111 1111 1111"
+                    maxLength={23}
+                    aria-invalid={cardError ? true : undefined}
+                    aria-describedby={cardError ? "card-error" : undefined}
+                    className="font-mono tracking-wider"
+                  />
+                  <FieldError id="card-error" message={cardError} />
                 </div>
               )}
               {walletShort && <p className="mt-3 text-sm font-medium text-danger">Not enough balance for this order.</p>}

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     seed_dir: str = "/seed"
     upi_delay_seconds: float = 2.0  # the mock UPI app "waits for approval"
     abandoned_cart_sweep: bool = True  # tests turn the background sweep off
+    # Proxies in front of the API that append to X-Forwarded-For (docker-compose: the Vite dev server)
+    trusted_proxy_hops: int = 0
 
     @property
     def database_url(self) -> URL:

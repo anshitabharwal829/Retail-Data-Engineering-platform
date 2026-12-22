@@ -15,13 +15,14 @@ import {
 } from "@/api/admin";
 import { useCategories } from "@/api/catalog";
 import { errorMessage } from "@/api/client";
-import { FormError } from "@/components/layout/FormField";
+import { FieldError, FormError } from "@/components/layout/FormField";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select, fieldClass } from "@/components/ui/input";
 import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import { formatINR, formatIST } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { check, type FieldErrors, newProductSchema, productFieldsSchema } from "@/lib/validation";
 import { useToasts } from "@/stores/toast";
 import type { AdminProduct, AdminVariant, NewVariant, ProductFields } from "@/types/admin";
 
@@ -54,15 +55,29 @@ const attributesText = (a: Record<string, string>) => Object.entries(a).map(([k,
 const text = (f: FormData, name: string) => String(f.get(name) ?? "").trim();
 const orNull = (value: string) => value || null;
 
-function Field({ label, htmlFor, hint, className, children }: { label: string; htmlFor: string; hint?: string; className?: string; children: React.ReactNode }) {
+interface FieldProps {
+  label: string;
+  htmlFor: string;
+  hint?: string;
+  error?: string;
+  className?: string;
+  children: React.ReactNode;
+}
+
+function Field({ label, htmlFor, hint, error, className, children }: FieldProps) {
   return (
     <div className={cn("grid content-start gap-1.5", className)}>
       <label htmlFor={htmlFor} className="text-sm font-medium">{label}</label>
       {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
+      <FieldError id={`${htmlFor}-error`} message={error} />
     </div>
   );
 }
+
+/** aria-invalid and aria-describedby for an input whose Field shows `error`. */
+const invalid = (id: string, error?: string) =>
+  error ? { "aria-invalid": true as const, "aria-describedby": `${id}-error` } : {};
 
 function Panel({ title, description, children, action }: { title: string; description?: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -98,45 +113,45 @@ function readFields(f: FormData): ProductFields {
 }
 
 /** The product's own fields; the same inputs for a new product and an edit. */
-function DetailsFields({ product }: { product?: AdminProduct }) {
+function DetailsFields({ product, errors = {} }: { product?: AdminProduct; errors?: FieldErrors }) {
   const categories = useCategories();
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <Field label="Name" htmlFor="name" className="sm:col-span-2">
-        <Input id="name" name="name" required minLength={2} defaultValue={product?.name} />
+      <Field label="Name" htmlFor="name" error={errors.name} className="sm:col-span-2">
+        <Input id="name" {...invalid("name", errors.name)} name="name" required minLength={2} defaultValue={product?.name} />
       </Field>
-      <Field label="Category" htmlFor="category_id">
-        <Select id="category_id" name="category_id" required defaultValue={product?.category_id ?? ""}>
+      <Field label="Category" htmlFor="category_id" error={errors.category_id}>
+        <Select id="category_id" {...invalid("category_id", errors.category_id)} name="category_id" required defaultValue={product?.category_id ?? ""}>
           <option value="" disabled>Choose a category</option>
           {flatCategories(categories.data).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </Select>
       </Field>
-      <Field label="Brand" htmlFor="brand">
-        <Input id="brand" name="brand" defaultValue={product?.brand ?? ""} />
+      <Field label="Brand" htmlFor="brand" error={errors.brand}>
+        <Input id="brand" {...invalid("brand", errors.brand)} name="brand" defaultValue={product?.brand ?? ""} />
       </Field>
-      <Field label="Base price (₹)" htmlFor="base_price">
-        <Input id="base_price" name="base_price" required inputMode="decimal" pattern="\d+(\.\d{1,2})?" defaultValue={product?.base_price} />
+      <Field label="Base price (₹)" htmlFor="base_price" error={errors.base_price}>
+        <Input id="base_price" {...invalid("base_price", errors.base_price)} name="base_price" required inputMode="decimal" pattern="\d+(\.\d{1,2})?" defaultValue={product?.base_price} />
       </Field>
-      <Field label="Sale price (₹)" htmlFor="sale_price" hint="Leave empty for no sale.">
-        <Input id="sale_price" name="sale_price" inputMode="decimal" pattern="\d+(\.\d{1,2})?" defaultValue={product?.sale_price ?? ""} />
+      <Field label="Sale price (₹)" htmlFor="sale_price" error={errors.sale_price} hint="Leave empty for no sale.">
+        <Input id="sale_price" {...invalid("sale_price", errors.sale_price)} name="sale_price" inputMode="decimal" pattern="\d+(\.\d{1,2})?" defaultValue={product?.sale_price ?? ""} />
       </Field>
-      <Field label="Sale starts (IST)" htmlFor="sale_start" hint="Empty: starts now.">
-        <Input id="sale_start" name="sale_start" type="datetime-local" defaultValue={toISTInput(product?.sale_start ?? null)} />
+      <Field label="Sale starts (IST)" htmlFor="sale_start" error={errors.sale_start} hint="Empty: starts now.">
+        <Input id="sale_start" {...invalid("sale_start", errors.sale_start)} name="sale_start" type="datetime-local" defaultValue={toISTInput(product?.sale_start ?? null)} />
       </Field>
-      <Field label="Sale ends (IST)" htmlFor="sale_end" hint="Empty: no end date.">
-        <Input id="sale_end" name="sale_end" type="datetime-local" defaultValue={toISTInput(product?.sale_end ?? null)} />
+      <Field label="Sale ends (IST)" htmlFor="sale_end" error={errors.sale_end} hint="Empty: no end date.">
+        <Input id="sale_end" {...invalid("sale_end", errors.sale_end)} name="sale_end" type="datetime-local" defaultValue={toISTInput(product?.sale_end ?? null)} />
       </Field>
-      <Field label="Short description" htmlFor="short_description" className="sm:col-span-2">
-        <Input id="short_description" name="short_description" maxLength={500} defaultValue={product?.short_description ?? ""} />
+      <Field label="Short description" htmlFor="short_description" error={errors.short_description} className="sm:col-span-2">
+        <Input id="short_description" {...invalid("short_description", errors.short_description)} name="short_description" maxLength={500} defaultValue={product?.short_description ?? ""} />
       </Field>
-      <Field label="Description" htmlFor="description" className="sm:col-span-2">
-        <textarea id="description" name="description" rows={5} maxLength={10000} defaultValue={product?.description ?? ""} className={cn(fieldClass, "h-auto py-2.5")} />
+      <Field label="Description" htmlFor="description" error={errors.description} className="sm:col-span-2">
+        <textarea id="description" {...invalid("description", errors.description)} name="description" rows={5} maxLength={10000} defaultValue={product?.description ?? ""} className={cn(fieldClass, "h-auto py-2.5")} />
       </Field>
-      <Field label="Tags" htmlFor="tags" hint="Separate with commas.">
-        <Input id="tags" name="tags" defaultValue={product?.tags.join(", ")} />
+      <Field label="Tags" htmlFor="tags" error={errors.tags} hint="Separate with commas.">
+        <Input id="tags" {...invalid("tags", errors.tags)} name="tags" defaultValue={product?.tags.join(", ")} />
       </Field>
-      <Field label="Weight (grams)" htmlFor="weight_grams">
-        <Input id="weight_grams" name="weight_grams" type="number" min={0} defaultValue={product?.weight_grams ?? ""} />
+      <Field label="Weight (grams)" htmlFor="weight_grams" error={errors.weight_grams}>
+        <Input id="weight_grams" {...invalid("weight_grams", errors.weight_grams)} name="weight_grams" type="number" min={0} defaultValue={product?.weight_grams ?? ""} />
       </Field>
       <div className="flex flex-wrap gap-5 sm:col-span-2">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_active" defaultChecked={product?.is_active ?? true} className="size-4 accent-brand" /> Visible in the shop</label>
@@ -157,6 +172,7 @@ function NewProduct() {
   const create = useCreateProduct();
   const toast = useToasts((s) => s.show);
   const [variants, setVariants] = useState([blankVariant()]);
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   function edit(key: number, change: Partial<ReturnType<typeof blankVariant>>) {
     setVariants((list) => list.map((v) => (v.key === key ? { ...v, ...change } : v)));
@@ -165,12 +181,18 @@ function NewProduct() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const f = new FormData(event.currentTarget);
+    const fields = check(productFieldsSchema, readFields(f));
+    const rest = check(newProductSchema, {
+      sku: text(f, "sku"),
+      variants: variants.map(({ key: _key, attributesText: attrs, ...v }) => ({ ...v, attributes: parseAttributes(attrs) })),
+    });
+    if (!fields.ok || !rest.ok) {
+      setErrors({ ...(fields.ok ? {} : fields.errors), ...(rest.ok ? {} : rest.errors) });
+      return;
+    }
+    setErrors({});
     create.mutate(
-      {
-        ...readFields(f),
-        sku: text(f, "sku"),
-        variants: variants.map(({ key: _key, attributesText: attrs, ...v }) => ({ ...v, attributes: parseAttributes(attrs) })),
-      },
+      { ...fields.data, ...rest.data },
       {
         onSuccess: (product) => {
           toast({ title: `${product.name} created` });
@@ -181,12 +203,12 @@ function NewProduct() {
   }
 
   return (
-    <form onSubmit={submit} className="grid grid-cols-1 gap-6">
+    <form noValidate onSubmit={submit} className="grid grid-cols-1 gap-6">
       <Panel title="Details">
-        <Field label="Product SKU" htmlFor="sku" hint="Letters, numbers, dots, dashes. Cannot be changed later." className="mb-4 sm:w-1/2">
-          <Input id="sku" name="sku" required minLength={2} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" />
+        <Field label="Product SKU" htmlFor="sku" hint="Letters, numbers, dots, dashes. Cannot be changed later." error={errors.sku} className="mb-4 sm:w-1/2">
+          <Input id="sku" name="sku" {...invalid("sku", errors.sku)} required minLength={2} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" />
         </Field>
-        <DetailsFields />
+        <DetailsFields errors={errors} />
       </Panel>
 
       <Panel
@@ -198,12 +220,12 @@ function NewProduct() {
           {variants.map((v, i) => (
             <fieldset key={v.key} className="grid gap-3 rounded-xl border border-border p-3 sm:grid-cols-6">
               <legend className="px-1 text-xs font-semibold text-slate-500">Variant {i + 1}</legend>
-              <Field label="SKU" htmlFor={`v-sku-${v.key}`}><Input id={`v-sku-${v.key}`} required value={v.sku} onChange={(e) => edit(v.key, { sku: e.target.value })} className="h-10" /></Field>
-              <Field label="Name" htmlFor={`v-name-${v.key}`}><Input id={`v-name-${v.key}`} required placeholder="Black / M" value={v.name} onChange={(e) => edit(v.key, { name: e.target.value })} className="h-10" /></Field>
+              <Field label="SKU" htmlFor={`v-sku-${v.key}`} error={errors[`variants.${i}.sku`]}><Input id={`v-sku-${v.key}`} {...invalid(`v-sku-${v.key}`, errors[`variants.${i}.sku`])} required value={v.sku} onChange={(e) => edit(v.key, { sku: e.target.value })} className="h-10" /></Field>
+              <Field label="Name" htmlFor={`v-name-${v.key}`} error={errors[`variants.${i}.name`]}><Input id={`v-name-${v.key}`} {...invalid(`v-name-${v.key}`, errors[`variants.${i}.name`])} required placeholder="Black / M" value={v.name} onChange={(e) => edit(v.key, { name: e.target.value })} className="h-10" /></Field>
               <Field label="Attributes" htmlFor={`v-attr-${v.key}`} className="sm:col-span-2"><Input id={`v-attr-${v.key}`} placeholder="colour: Black, size: M" value={v.attributesText} onChange={(e) => edit(v.key, { attributesText: e.target.value })} className="h-10" /></Field>
-              <Field label="Price (₹)" htmlFor={`v-price-${v.key}`}><Input id={`v-price-${v.key}`} placeholder="Base price" inputMode="decimal" value={v.price_override ?? ""} onChange={(e) => edit(v.key, { price_override: e.target.value || null })} className="h-10" /></Field>
+              <Field label="Price (₹)" htmlFor={`v-price-${v.key}`} error={errors[`variants.${i}.price_override`]}><Input id={`v-price-${v.key}`} {...invalid(`v-price-${v.key}`, errors[`variants.${i}.price_override`])} placeholder="Base price" inputMode="decimal" value={v.price_override ?? ""} onChange={(e) => edit(v.key, { price_override: e.target.value || null })} className="h-10" /></Field>
               <div className="flex items-end gap-2">
-                <Field label="Stock" htmlFor={`v-stock-${v.key}`} className="flex-1"><Input id={`v-stock-${v.key}`} type="number" min={0} value={v.initial_stock} onChange={(e) => edit(v.key, { initial_stock: Number(e.target.value) })} className="h-10" /></Field>
+                <Field label="Stock" htmlFor={`v-stock-${v.key}`} error={errors[`variants.${i}.initial_stock`]} className="flex-1"><Input id={`v-stock-${v.key}`} {...invalid(`v-stock-${v.key}`, errors[`variants.${i}.initial_stock`])} type="number" min={0} value={v.initial_stock} onChange={(e) => edit(v.key, { initial_stock: Number(e.target.value) })} className="h-10" /></Field>
                 <Button type="button" variant="ghost" size="icon" aria-label={`Remove variant ${i + 1}`} disabled={variants.length === 1} onClick={() => setVariants(variants.filter((x) => x.key !== v.key))}>
                   <Trash2 className="size-4" aria-hidden />
                 </Button>
@@ -213,6 +235,7 @@ function NewProduct() {
         </div>
       </Panel>
 
+      <FormError message={errors.variants ?? errors.form ?? null} />
       {create.isError && <FormError message={errorMessage(create.error)} />}
       <div className="flex gap-3">
         <Button type="submit" disabled={create.isPending}>{create.isPending ? "Creating…" : "Create product"}</Button>
@@ -406,6 +429,7 @@ function EditProduct({ id }: { id: number }) {
   const product = useAdminProduct(id);
   const update = useUpdateProduct(id);
   const toast = useToasts((s) => s.show);
+  const [errors, setErrors] = useState<FieldErrors>({});
 
   if (product.isError) return <FormError message={errorMessage(product.error)} />;
   const p = product.data;
@@ -422,12 +446,16 @@ function EditProduct({ id }: { id: number }) {
       <Panel title="Details" description="The link (/product/{slug}) stays the same when the name changes.">
         <form
           key={p.updated_at}
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            update.mutate(readFields(new FormData(event.currentTarget)), { onSuccess: () => toast({ title: "Product saved" }) });
+            const result = check(productFieldsSchema, readFields(new FormData(event.currentTarget)));
+            if (!result.ok) return setErrors(result.errors);
+            setErrors({});
+            update.mutate(result.data, { onSuccess: () => toast({ title: "Product saved" }) });
           }}
         >
-          <DetailsFields product={p} />
+          <DetailsFields product={p} errors={errors} />
           {update.isError && <FormError message={errorMessage(update.error)} />}
           <Button type="submit" className="mt-5" disabled={update.isPending}>{update.isPending ? "Saving…" : "Save changes"}</Button>
         </form>

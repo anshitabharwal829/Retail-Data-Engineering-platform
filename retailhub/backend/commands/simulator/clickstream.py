@@ -74,21 +74,28 @@ def typed(rng: random.Random, text: str) -> str:
 
 
 class Searches:
-    """Real counts and hits from the search index, cached per (query, filters)."""
+    """Real counts and hits from the search index, cached per (query, filters).
 
-    def __init__(self, rng: random.Random, items: list[Item]):
+    Queries are as popular as what they find: a word shared by many popular products
+    ("kurta") is typed far more often than one rare brand, so the top queries look like
+    a real shop's. Queries for things the shop does not sell follow a power law too
+    (many people want an iPhone, few want a geyser)."""
+
+    def __init__(self, rng: random.Random, items: list[Item], weights: list[float] | None = None):
         self.rng = rng
         self.cache: dict[tuple, tuple[int, list[int]]] = {}
-        self.zero_pool = list(NOT_SOLD)
-        words: set[str] = set()
-        for item in items:
+        order = list(NOT_SOLD)
+        rng.shuffle(order)
+        self.zero_pool = {text: 1 / rank for rank, text in enumerate(order, 1)}
+        words: dict[str, float] = {}
+        for item, weight in zip(items, weights or [1.0] * len(items), strict=True):
             parts = item.name.replace(":", "").split()
-            words.add(parts[-1])
-            words.add(" ".join(parts[-2:]))
+            candidates = [parts[-1], " ".join(parts[-2:])]
             if item.brand:
-                words.add(item.brand)
-                words.add(f"{item.brand} {parts[-1]}")
-        self.found_pool = sorted(words)
+                candidates += [item.brand, f"{item.brand} {parts[-1]}"]
+            for word in candidates:
+                words[word] = words.get(word, 0.0) + weight / len(candidates)
+        self.found_pool = words
 
     async def run(self, query: str, filters: dict) -> tuple[int, list[int]]:
         key = (query.strip().lower(), tuple(sorted(filters.items())))
@@ -107,17 +114,17 @@ class Searches:
         """A query (as typed), its filters, the result count and the hits."""
         for _ in range(30):
             if want_results:
-                text = self.rng.choice(self.found_pool)
+                text = self.rng.choices(list(self.found_pool), weights=list(self.found_pool.values()))[0]
                 roll = self.rng.random()
                 filters = {} if roll < 0.75 else {"in_stock": True} if roll < 0.88 else {"sort": "price_asc"}
             else:
-                text, filters = self.rng.choice(self.zero_pool), {}
+                text, filters = self.rng.choices(list(self.zero_pool), weights=list(self.zero_pool.values()))[0], {}
             query = typed(self.rng, text)
             total, ids = await self.run(query, filters)
             if (total > 0) == want_results:
                 return query, filters, total, ids
             if not want_results:  # the index found something after all: never use it as a zero query
-                self.zero_pool.remove(text)
+                self.zero_pool.pop(text, None)
         return query, filters, total, ids
 
 
@@ -155,7 +162,7 @@ class Clickstream:
         session_id = f"sim-{rng.getrandbits(64):016x}"
         _, source, medium, campaigns, referrer = rng.choices(UTM, weights=[u[0] for u in UTM])[0]
         campaign = rng.choice(campaigns) if campaigns else None
-        signed_in_from = 0
+        signed_in_from: int | None = 0
         if user_id is not None and targets and rng.random() < LATE_LOGIN:
             signed_in_from = None  # set when the cart opens
 
@@ -180,7 +187,7 @@ class Clickstream:
             if ids and rng.random() < CLICK_SHARE:
                 clicked = rng.choices(ids[:8], weights=[1 / (n + 1) for n in range(len(ids[:8]))])[0]
             position = rng.randint(0, len(browse))
-            block = [("search", query, (query, filters, total, clicked))]
+            block: list[tuple] = [("search", query, (query, filters, total, clicked))]
             if clicked and clicked in self.by_id:
                 block.append(("product", self.by_id[clicked].slug, None))
             browse[position:position] = block
@@ -188,7 +195,8 @@ class Clickstream:
 
         for item in targets:
             if item is find_by_search:
-                text = item.name.replace(":", "").split()[-1] if rng.random() < 0.5 else f"{item.brand or ''} {item.name.split()[-1]}".strip()
+                last_word = item.name.replace(":", "").split()[-1]
+                text = last_word if rng.random() < 0.5 else f"{item.brand or ''} {item.name.split()[-1]}".strip()
                 query = typed(rng, text)
                 total, ids = await self.searches.run(query, {})
                 clicked = item.product_id if item.product_id in ids else None

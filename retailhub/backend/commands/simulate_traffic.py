@@ -21,6 +21,7 @@ import random
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import func, insert, select, text, update
 
@@ -251,10 +252,12 @@ class Simulation:
         if result.end > self.end:  # cannot happen with VISIT_ROOM, but never write the future
             return
         if kind == "order" and result.add_at and result.order_at:
+            assert shopper is not None and targets is not None  # orders are only planned for registered shoppers
             coupon = rng.random() < 0.18
             if await shop.fill_cart(result.add_at, shopper.id, targets, coupon=coupon):
                 await shop.checkout(result.order_at, shopper.id, rng.choice(shopper.address_ids), shopper.has_wallet)
         elif kind in ("abandon", "guest_abandon") and result.add_at:
+            assert targets is not None  # every abandon visit picks targets
             await shop.abandon(result.add_at, shopper.id if shopper else None, targets)
 
     # ---------- the run ----------
@@ -276,7 +279,7 @@ class Simulation:
         people = People(rng, args.seed, hash_password(settings.seed_password))
         async with at(self.window_start) as session:
             await people.load_taken(session)
-            self.shoppers = await people.create(session, args.users, self.registration_times(args.users))
+            self.shoppers = await people.create(session, args.users, self.registration_times(args.users), not_after=self.end)
             await session.commit()
         print(f"  shoppers: {len(self.shoppers)} (including duplicate sign-ups)")
         codes = await festival_coupons(self.window_start, self.end)
@@ -284,7 +287,7 @@ class Simulation:
             print(f"  festival coupons: {', '.join(codes)}")
 
         weights = zipf_weights(rng, len(items))
-        self.stream = Clickstream(rng, items, weights, Searches(rng, items))
+        self.stream = Clickstream(rng, items, weights, Searches(rng, items, weights))
         self.shop = shop = Shop(rng, self.admin_id, items, weights, self.end)
 
         moment = self.window_start + timedelta(minutes=5)
@@ -370,7 +373,7 @@ class Simulation:
             notifications = await session.scalar(select(func.count()).select_from(Notification))
         ratio = await cart_ratio(self.window_start)
         total = sum(statuses.values()) or 1
-        result = {
+        result: dict[str, Any] = {
             "orders": sum(statuses.values()), "statuses": {str(k): v for k, v in statuses.items()},
             "page_views": counts["page_views"], "searches": counts["searches"],
             "zero_result_share": round(counts["zero_results"] / max(counts["searches"], 1) * 100, 1),

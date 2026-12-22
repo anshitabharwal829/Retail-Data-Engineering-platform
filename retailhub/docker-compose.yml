@@ -55,6 +55,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       COOKIE_SECURE: "false"
       DEV_MODE: "true"
+      TRUSTED_PROXY_HOPS: "1"  # the Vite dev server forwards the browser's address
       SEED_PASSWORD: ${SEED_PASSWORD:-}
       SEED_DIR: /seed
       MEILI_URL: http://meilisearch:7700
@@ -83,6 +84,7 @@ services:
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/index.html:/app/index.html
+      - ./frontend/eslint.config.js:/app/eslint.config.js
     depends_on:
       backend: {condition: service_healthy}
 

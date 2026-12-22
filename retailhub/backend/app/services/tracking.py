@@ -8,8 +8,9 @@ signed in, so a session can start anonymous and become known after sign-in.
 
 import re
 import secrets
+from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DeviceType, PageType, PageView, Product, SearchLog
@@ -75,7 +76,7 @@ async def set_duration(session: AsyncSession, view_id: int, session_id: str, sec
         .where(PageView.id == view_id, PageView.session_id == session_id, PageView.duration_seconds.is_(None))
         .values(duration_seconds=min(max(seconds, 0), MAX_DURATION))
     )
-    return result.rowcount == 1
+    return cast(CursorResult[Any], result).rowcount == 1
 
 
 async def log_search(
@@ -99,7 +100,7 @@ async def record_click(session: AsyncSession, search_id: int, session_id: str, p
         .where(SearchLog.id == search_id, SearchLog.session_id == session_id, SearchLog.clicked_product_id.is_(None))
         .values(clicked_product_id=product_id)
     )
-    return result.rowcount == 1
+    return cast(CursorResult[Any], result).rowcount == 1
 
 
 async def recently_viewed_ids(session: AsyncSession, *, user_id: int | None, session_id: str | None, limit: int) -> list[int]:

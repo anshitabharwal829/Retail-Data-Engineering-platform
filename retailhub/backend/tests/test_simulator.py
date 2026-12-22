@@ -2,7 +2,10 @@
 
 import argparse
 import csv
+import random
 import re
+from collections import Counter
+from datetime import datetime
 
 import pytest
 from sqlalchemy import text
@@ -13,6 +16,7 @@ from app.redis_client import redis_client
 from app.services import abandoned_carts
 from commands.seed_catalog import seed_catalog
 from commands.simulate_traffic import SimulatorError, parser, simulate
+from commands.simulator.shop import Shop
 from tests.conftest import run
 
 VALID_STATUSES = {"pending", "confirmed", "processing", "shipped", "delivered", "cancelled",
@@ -21,7 +25,7 @@ VALID_STATUSES = {"pending", "confirmed", "processing", "shipped", "delivered", 
 
 def args(tmp_path, *extra) -> argparse.Namespace:
     return parser().parse_args([
-        "--days", "5", "--users", "120", "--orders-per-day", "6-10", "--products", "80",
+        "--days", "5", "--users", "250", "--orders-per-day", "6-10", "--products", "80",
         "--export-dir", str(tmp_path), *extra,
     ])
 
@@ -69,7 +73,7 @@ def consistent(client, simulated):
                         WHERE o.created_at < p.created_at""") == 0
     assert q(client, """SELECT COUNT(*) FROM order_status_history h JOIN orders o ON o.id = h.order_id
                         WHERE h.created_at < o.created_at""") == 0
-    for table in ("orders", "order_status_history", "page_views", "search_logs", "reviews", "carts"):
+    for table in ("users", "addresses", "wallets", "orders", "order_status_history", "page_views", "search_logs", "reviews", "carts"):
         assert q(client, f"SELECT COUNT(*) FROM {table} WHERE created_at > UTC_TIMESTAMP(6)") == 0, table
     # the API's sweep is running again
     assert not run(client, redis_client.exists, abandoned_carts.PAUSE_KEY)
@@ -83,6 +87,9 @@ def events_and_carts(client):
     zero = q(client, "SELECT COUNT(*) FROM search_logs WHERE results_count = 0")
     assert searches > 100 and 0.1 < zero / searches < 0.3
     assert q(client, "SELECT COUNT(*) FROM search_logs WHERE clicked_product_id IS NOT NULL") > 0
+    # popular queries find things: the most frequent query is not one the shop cannot answer
+    assert q(client, """SELECT MAX(results_count) FROM search_logs GROUP BY LOWER(TRIM(query_text))
+                        ORDER BY COUNT(*) DESC LIMIT 1""") > 0
     assert q(client, "SELECT COUNT(*) FROM carts WHERE status = 'abandoned'") > 0
 
 
@@ -102,3 +109,11 @@ def messy(client, tmp_path):
     shapes = {re.sub(r"\d", "9", d.replace("AM", "PM")) for d in dates}
     assert len(shapes) >= 4
 
+
+def test_review_texts_are_mostly_unique_and_some_are_copied():
+    shop = Shop(random.Random(7), admin_id=1, items=[], weights=[], end=datetime(2026, 12, 22))
+    bodies = [shop._review_text(shop._rating())[0] for _ in range(3000)]
+    counts = Counter(bodies)
+    repeated = sum(n for n in counts.values() if n > 1) / len(bodies)
+    # about 7% copy an earlier review on purpose; chance repeats add only a little on top
+    assert 0.05 < repeated < 0.15

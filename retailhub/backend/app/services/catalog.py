@@ -4,9 +4,9 @@ import base64
 import json
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import SQLColumnExpression, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
@@ -49,7 +49,7 @@ def build_tree(categories: list[Category]) -> list[CategoryNode]:
         )
         for c in categories
     }
-    roots = []
+    roots: list[CategoryNode] = []
     for c in categories:
         parent = nodes.get(c.parent_id) if c.parent_id else None
         (parent.children if parent else roots).append(nodes[c.id])
@@ -182,6 +182,7 @@ async def list_products(
         filters.append(Product.brand.in_(brands))
 
     # Keyset pagination: continue strictly after the last row of the previous page
+    sort_value: SQLColumnExpression[Any]
     if sort == "newest":
         order = (Product.created_at.desc(), Product.id.desc())
         sort_value = Product.created_at

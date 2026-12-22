@@ -1,5 +1,7 @@
 """Refresh and password-reset tokens, kept in Redis so they can be revoked."""
 
+from typing import cast
+
 from app.config import settings
 from app.redis_client import redis_client
 from app.services.security import new_opaque_token, token_digest
@@ -28,12 +30,12 @@ async def consume_refresh_token(token: str) -> int | None:
     user_id = await redis_client.getdel(f"refresh:{digest}")
     if user_id is None:
         return None
-    await redis_client.srem(f"user_refresh:{user_id}", digest)
+    await redis_client.srem(f"user_refresh:{int(user_id)}", digest)
     return int(user_id)
 
 
 async def revoke_all(user_id: int) -> None:
-    digests = await redis_client.smembers(f"user_refresh:{user_id}")
+    digests = cast(set[str], await redis_client.smembers(f"user_refresh:{user_id}"))  # decode_responses=True
     keys = [f"refresh:{d}" for d in digests] + [f"user_refresh:{user_id}"]
     await redis_client.delete(*keys)
 

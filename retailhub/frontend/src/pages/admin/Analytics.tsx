@@ -134,14 +134,14 @@ export default function AdminAnalytics() {
             <ChartCard title="Customer cohorts" description="Customers by the month they joined, and the share who have ordered (all time)">
               <table className="w-full text-left text-sm">
                 <thead className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  <tr><th className="py-2">Joined</th><th className="py-2 text-right">Customers</th><th className="py-2 text-right">Ordered</th><th className="w-2/5 py-2 pl-4">Share who ordered</th></tr>
+                  <tr><th className="py-2 pr-2">Joined</th><th className="px-2 py-2 text-right">Customers</th><th className="px-2 py-2 text-right">Ordered</th><th className="w-2/5 py-2 pl-4">Share who ordered</th></tr>
                 </thead>
                 <tbody>
                   {a.customer_cohorts.map((c) => (
                     <tr key={c.month} className="border-t border-border">
                       <td className="py-2">{c.month}</td>
-                      <td className="py-2 text-right tabular-nums">{c.customers}</td>
-                      <td className="py-2 text-right tabular-nums">{c.ordered}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{c.customers}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{c.ordered}</td>
                       <td className="py-2 pl-4">
                         <div className="flex items-center gap-2">
                           <div className="h-2 flex-1 overflow-hidden rounded-full bg-brand-50">

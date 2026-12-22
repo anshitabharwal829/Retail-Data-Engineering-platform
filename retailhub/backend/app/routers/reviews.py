@@ -1,3 +1,4 @@
+from collections.abc import Set
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -26,7 +27,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 OptionalUser = Annotated[User | None, Depends(get_optional_user)]
 
 
-def review_out(review: Review, author: User, viewer: User | None = None, voted: set[int] = frozenset()) -> ReviewOut:
+def review_out(review: Review, author: User, viewer: User | None = None, voted: Set[int] = frozenset()) -> ReviewOut:
     return ReviewOut(
         id=review.id,
         rating=review.rating,
@@ -122,14 +123,15 @@ async def edit_review(review_id: int, body: ReviewUpdate, session: Session, user
 
 @router.get("/me/reviews", response_model=list[MyReviewOut])
 async def my_reviews(session: Session, user: CurrentUser):
-    rows = await session.execute(
-        select(Review, Product)
-        .join(Product, Product.id == Review.product_id)
-        .options(raiseload(Product.images), raiseload(Product.variants))
-        .where(Review.user_id == user.id)
-        .order_by(Review.created_at.desc())
-    )
-    rows = list(rows)
+    rows = (
+        await session.execute(
+            select(Review, Product)
+            .join(Product, Product.id == Review.product_id)
+            .options(raiseload(Product.images), raiseload(Product.variants))
+            .where(Review.user_id == user.id)
+            .order_by(Review.created_at.desc())
+        )
+    ).all()
     images: dict[int, str] = {}
     if rows:
         for product_id, url in await session.execute(
@@ -154,4 +156,5 @@ async def helpful(review_id: int, session: Session, user: CurrentUser):
     review = await reviews.vote_helpful(session, user, review_id)
     await session.commit()
     author = await session.get(User, review.user_id)
+    assert author is not None  # reviews.user_id is a non-null foreign key
     return review_out(review, author, user, {review.id})

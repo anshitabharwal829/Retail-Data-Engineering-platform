@@ -1,11 +1,10 @@
-from datetime import datetime
 from decimal import Decimal
 
-from app.schemas.common import UTCDateTime
 from pydantic import BaseModel, Field, model_validator
 
 from app.models import OrderStatus, PaymentMethod, PaymentStatus
 from app.schemas.account import AddressOut
+from app.schemas.common import UTCDateTime
 from app.services.payments import normalise_card
 
 

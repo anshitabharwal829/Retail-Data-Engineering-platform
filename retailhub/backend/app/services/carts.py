@@ -65,10 +65,10 @@ async def _create(session: AsyncSession, **owner) -> Cart:
             session.add(cart)
         return cart
     except IntegrityError:
-        cart = await find_active(session, user_id=owner.get("user_id"), token=owner.get("session_id"))
-        if cart is None:
+        existing = await find_active(session, user_id=owner.get("user_id"), token=owner.get("session_id"))
+        if existing is None:
             raise
-        return cart
+        return existing
 
 
 @dataclass
@@ -203,7 +203,7 @@ async def per_user_problem(session: AsyncSession, coupon: Coupon, user: User | N
             Order.status != OrderStatus.CANCELLED,
         )
     )
-    if used >= coupon.per_user_limit:
+    if (used or 0) >= coupon.per_user_limit:  # COUNT(*) is never NULL
         return "You have already used this coupon."
     return None
 

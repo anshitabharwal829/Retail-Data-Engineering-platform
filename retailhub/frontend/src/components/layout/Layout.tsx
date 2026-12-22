@@ -1,5 +1,6 @@
 import { Outlet } from "react-router";
 
+import { RouteErrorBoundary } from "@/components/layout/ErrorBoundary";
 import { Toaster } from "@/components/ui/toaster";
 import { usePageTracking } from "@/lib/tracking";
 
@@ -15,7 +16,9 @@ export function Layout() {
       </a>
       <Header />
       <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
-        <Outlet />
+        <RouteErrorBoundary>
+          <Outlet />
+        </RouteErrorBoundary>
       </main>
       <Footer />
       <Toaster />

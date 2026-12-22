@@ -4,7 +4,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import locked
-
 from app.models import ChangeType, InventoryLog, ProductVariant, ReferenceType
 from app.services import notifications
 

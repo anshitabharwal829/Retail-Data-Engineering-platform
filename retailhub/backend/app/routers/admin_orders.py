@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
@@ -41,7 +41,7 @@ async def list_orders(
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     """date_from and date_to are IST calendar days, both included."""
-    filters = []
+    filters: list[ColumnElement[bool]] = []
     if payment_method:
         filters.append(Order.payment_method.in_(payment_method))
     if date_from:
@@ -95,6 +95,7 @@ async def list_orders(
 
 async def admin_order_out(session: AsyncSession, order: Order) -> AdminOrderOut:
     customer = await session.get(User, order.user_id)
+    assert customer is not None  # orders.user_id is a non-null foreign key
     return AdminOrderOut(
         **(await order_out(session, order)).model_dump(),
         customer=Customer(id=customer.id, email=customer.email, name=f"{customer.first_name} {customer.last_name}"),

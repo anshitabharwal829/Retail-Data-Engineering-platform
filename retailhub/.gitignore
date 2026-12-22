@@ -8,3 +8,11 @@ dist/
 
 # simulator CSV output
 backend/exports/
+
+# Playwright output
+frontend/playwright-report/
+frontend/test-results/
+
+# test coverage data
+.coverage
+htmlcov/

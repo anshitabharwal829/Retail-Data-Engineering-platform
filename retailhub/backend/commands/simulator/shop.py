@@ -18,8 +18,9 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import cast
 
-from sqlalchemy import insert, select
+from sqlalchemy import Table, insert, select
 
 from app.models import (
     ChangeType,
@@ -39,6 +40,7 @@ from app.services import abandoned_carts, carts, notifications, order_flow, orde
 from app.services.inventory import adjust_stock
 from commands.simulator.clickstream import Item
 from commands.simulator.clock import at
+from commands.simulator.people import CITIES
 
 S = OrderStatus
 PAYMENT_MIX = {PaymentMethod.COD: 38, PaymentMethod.UPI: 35, PaymentMethod.CARD_MOCK: 20, PaymentMethod.WALLET_MOCK: 7}
@@ -51,17 +53,42 @@ REVIEW_SHARE = 0.25
 COPIED_REVIEW = 0.07
 UNVERIFIED_SHARE = 0.18
 
-REVIEW_TEXT = {
-    5: ["Excellent quality, exactly as shown. Delivery was quick too.", "Totally worth the price. Would buy again!",
-        "My family loved it. Packaging was neat and secure.", "Best purchase this month, highly recommended.",
-        "Superb product, good finish and arrived before the expected date."],
-    4: ["Good product for the price. Delivery took a day longer than promised.", "Nice quality, slightly smaller than I expected.",
-        "Works well so far. Packaging could be better.", "Value for money. Colour is a bit different from the photo."],
-    3: ["Average. Does the job but nothing special.", "Okay for the price. Quality is just fine.",
-        "Mixed feelings. Some parts are good, others feel cheap."],
-    2: ["Not as described. The material feels cheap.", "Stopped working properly after two weeks."],
-    1: ["Very poor quality, waste of money.", "Received a damaged item and the replacement took ages.",
-        "Do not buy. Completely different from the pictures."],
+# Reviews are put together from pieces (an opener, one or two details, maybe a closer), so
+# ordinary reviews rarely match word for word; the 7% copied ones stand out as they would.
+OPENERS = {
+    5: ["Excellent product.", "Absolutely love it!", "Superb quality.", "Exceeded my expectations.", "Best purchase this month.",
+        "Totally worth the price.", "Five stars, no doubt.", "Really happy with this.", "Fantastic buy.", "Could not be happier.",
+        "Brilliant value for money.", "Top quality, as promised."],
+    4: ["Good product overall.", "Nice quality for the price.", "Pretty good buy.", "Happy with it, mostly.", "Works well so far.",
+        "Decent value for money.", "Good, with small issues.", "Satisfied with the purchase.", "Solid choice.", "Mostly as described."],
+    3: ["It is okay.", "Average product.", "Mixed feelings.", "Does the job, nothing special.", "Neither good nor bad.",
+        "Fine for occasional use."],
+    2: ["Not great.", "Disappointed.", "Below expectations.", "Not worth the price.", "Could be much better."],
+    1: ["Very poor quality.", "Waste of money.", "Do not buy.", "Terrible experience.", "Completely disappointed.",
+        "Worst purchase this year."],
+}
+GOOD_DETAILS = [
+    "The finish is neat and it feels sturdy.", "Delivery was quicker than promised.", "Packaging was secure and eco-friendly.",
+    "Exactly like the photos.", "The colour is even better in person.", "My family uses it every day now.",
+    "It arrived a day early.", "Size and fit are spot on.", "Material feels premium.", "Easy to set up and use.",
+    "Got it at a great price during the sale.", "Gifted it to my mother and she loved it.", "Second time buying, still consistent.",
+    "Customer care answered my question quickly.", "Much better than the one I bought locally.",
+]
+MIXED_DETAILS = [
+    "Delivery took a day longer than promised.", "Slightly smaller than I expected.", "The colour is a bit different from the photo.",
+    "Packaging could be better.", "Instructions were confusing.", "Quality is fine but not premium.", "Took some time to get used to.",
+    "Good for the price, but don't expect more.",
+]
+BAD_DETAILS = [
+    "Stopped working properly after two weeks.", "The material feels cheap.", "Received a damaged item.",
+    "The replacement took ages.", "Looks nothing like the pictures.", "Stitching came apart after one wash.",
+    "Box was open when it arrived.", "Customer care did not reply.", "Smells strongly of plastic.", "Missing parts in the box.",
+]
+RELATIVES = ["mother", "father", "wife", "husband", "sister", "brother", "son", "daughter", "grandmother", "friend", "office"]
+CLOSERS = {
+    "good": ["Highly recommended.", "Would buy again.", "Go for it.", "Thank you, RetailHub!", "Will order more for friends."],
+    "mixed": ["Okay for the price.", "Might try another brand next time.", "Think before buying."],
+    "bad": ["Returning it.", "Avoid.", "Not buying from this brand again.", "Asked for a refund."],
 }
 TITLES = {5: ["Loved it", "Excellent", "Worth every rupee"], 4: ["Good buy", "Nice", "Pretty good"],
           3: ["Okay", "Average"], 2: ["Disappointed", "Not great"], 1: ["Terrible", "Waste of money"]}
@@ -127,6 +154,7 @@ class Shop:
         async with at(moment) as session:
             user = await session.get(User, user_id) if user_id else None
             resolved = await carts.resolve(session, user, None, create=True)
+            assert resolved.cart is not None  # create=True always gives a cart
             added = 0
             for item in items:
                 variant_id = await self._variant(session, item)
@@ -194,6 +222,7 @@ class Shop:
                 notes=None, expected_total=quote.total, idempotency_key=secrets.token_hex(16),
             )
             await session.commit()
+            assert user is not None  # simulated shoppers are real users
             try:
                 order, _ = await orders.place_order(session, user, request)
             except orders.CheckoutError:
@@ -260,6 +289,7 @@ class Shop:
             if order is None or (to not in order_flow.ADMIN_MOVES[order.status]):
                 return  # e.g. a cancellation planned for an order that already moved on
             actor = await session.get(User, order.user_id if customer else self.admin_id)
+            assert actor is not None  # the order's customer or the simulator's admin
             try:
                 await order_flow.change_status(session, number, to, actor, notes, as_customer=customer)
             except order_flow.OrderFlowError:
@@ -320,10 +350,22 @@ class Shop:
         if self.review_bodies and self.rng.random() < COPIED_REVIEW:  # copied from an earlier review
             body, title = self.rng.choice(self.review_bodies)
             return (body if self.rng.random() < 0.6 else body.rstrip(".!") + "!!"), title
-        body = self.rng.choice(REVIEW_TEXT[rating])
-        if self.rng.random() < 0.4:
-            body += " " + self.rng.choice(["Delivered in Pune.", "Gifted it to my mother.", "Second time buying.",
-                                           "Bought during the sale.", "Customer care was helpful."])
+        rng = self.rng
+        mood = "good" if rating >= 4 else "mixed" if rating == 3 else "bad"
+        if mood == "good":
+            pool = GOOD_DETAILS if rating == 5 else GOOD_DETAILS[:10] + MIXED_DETAILS
+        else:
+            pool = MIXED_DETAILS if mood == "mixed" else BAD_DETAILS
+        parts = [rng.choice(OPENERS[rating]), *rng.sample(pool, rng.choice([1, 2, 2]))]
+        if rng.random() < 0.7:  # a word about the shopper: who it was for, how long, where
+            parts.insert(rng.randint(1, len(parts)), rng.choice([
+                f"Bought it for my {rng.choice(RELATIVES)}.",
+                f"Using it for {rng.randint(2, 9)} {rng.choice(['days', 'weeks'])} now.",
+                f"Delivered to {rng.choice(CITIES)[0]}.",
+            ]))
+        if rng.random() < 0.6:
+            parts.append(rng.choice(CLOSERS[mood]))
+        body = " ".join(parts)
         title = self.rng.choice(TITLES[rating]) if self.rng.random() < 0.8 else None
         self.review_bodies.append((body, title))
         return body, title
@@ -336,6 +378,7 @@ class Shop:
         async with at(moment) as session:
             if product_id is None:
                 product_id = await session.scalar(select(ProductVariant.product_id).where(ProductVariant.id == variant_id))
+                assert product_id is not None  # the variant was just bought
             if (user_id, product_id) in self.reviewed:
                 return
             existing = await session.scalar(select(Review.id).where(Review.user_id == user_id, Review.product_id == product_id))
@@ -366,7 +409,7 @@ class Shop:
                 if rows:
                     await session.execute(insert(ReviewHelpfulVote), rows)
                     await session.execute(
-                        Review.__table__.update().where(Review.id == review_id).values(helpful_count=len(rows))
+                        cast(Table, Review.__table__).update().where(Review.id == review_id).values(helpful_count=len(rows))
                     )
                     votes += len(rows)
             await session.commit()

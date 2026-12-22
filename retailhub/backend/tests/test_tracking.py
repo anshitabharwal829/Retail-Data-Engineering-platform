@@ -76,7 +76,7 @@ def test_every_search_is_logged_with_filters_and_clicks(client, shop):
     client.get(f"{API}/search", params={"q": "Novel", "offset": 24}, headers=headers)  # page 2: same search
 
     logs = rows(client, SearchLog)
-    assert [(l.query_text, l.results_count, l.filters_applied) for l in logs] == [
+    assert [(e.query_text, e.results_count, e.filters_applied) for e in logs] == [
         ("Novel", 1, {"in_stock": True}), ("zzqx unknown", 0, None),
     ]
     product_id = found["items"][0]["id"]

@@ -3,17 +3,28 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A6 (admin panel).**
+**Status:** the website (phases A0–A8) is complete. Next comes the data platform (phase B).
+
+- [Setup](#setup)
+- [Architecture](#architecture)
+- [Testing and CI](#testing-and-ci)
+- [Screenshots](#screenshots)
+- Reference: [docs/DATABASE.md](docs/DATABASE.md) (tables and rules), [docs/SIMULATOR.md](docs/SIMULATOR.md) (traffic simulator)
 
 ## Setup
 
-You need Docker with Docker Compose.
+You need Docker with Docker Compose. Node.js 20+ is only needed to run the end-to-end test.
 
 ```bash
 cd retailhub
-cp .env.example .env      # then change the two passwords
-docker compose up --build
+cp .env.example .env                 # 1. set the passwords and secrets (each line says how)
+docker compose up --build -d         # 2. MySQL, Redis, Meilisearch, API and website; migrations run on start
+docker compose exec backend python -m commands.seed_catalog          # 3. dev accounts, catalogue, search index
+docker compose exec backend python -m commands.simulate_traffic \    # 4. optional: 90 days of history (about an hour)
+  --days 90 --users 500 --orders-per-day 50-200
 ```
+
+Then open http://localhost:5173 and log in as `admin@example.com` (password: `SEED_PASSWORD` from `.env`).
 
 | What | Where |
 | --- | --- |
@@ -25,6 +36,42 @@ docker compose up --build
 | Meilisearch | http://localhost:7700 (search engine, key `MEILI_MASTER_KEY`) |
 
 If a port is already in use, change it in `.env`.
+
+## Architecture
+
+```
+ Browser ──► Vite dev server :5173 ──/api──► FastAPI :8000 ──► MySQL 8.4      (source of truth)
+             React 18 + TypeScript           │   │          ├─► Redis        (refresh tokens, rate limits)
+             (single-page app)               │   │          └─► Meilisearch  (product search, ids only)
+                                             │   └─ background task: marks idle carts abandoned every minute
+                                             └─ commands/: seed_users, seed_catalog, reindex_search, simulate_traffic
+```
+
+| Layer | Stack | Where |
+| --- | --- | --- |
+| Website | React 18, TypeScript, Vite, Tailwind CSS v4, React Router 7, TanStack Query (server data), Zustand (auth, toasts), Zod (form checks), Recharts (admin charts, loaded only on admin pages) | `frontend/src/` |
+| API | FastAPI, Pydantic v2, SQLAlchemy 2 (async, aiomysql), Alembic migrations, JWT access tokens + rotating refresh cookies, bcrypt | `backend/app/` |
+| Business rules | One module per area: carts, quote, orders, order_flow, payments (mock), inventory, pricing, reviews, wishlist, notifications, tracking, analytics | `backend/app/services/` |
+| Data | MySQL (DECIMAL money, UTC timestamps, soft deletes, every change logged); Redis; Meilisearch | `docs/DATABASE.md` |
+| Scripts | Seed data, search reindex, traffic simulator | `backend/commands/`, `seed/` |
+
+How a request flows: a page calls the API through TanStack Query (`frontend/src/api/`). A router in
+`backend/app/routers/` checks the input with Pydantic and the user's role, then calls a service, which
+does the work in one database transaction. Services are the only code that changes stock
+(`inventory.adjust_stock`), order status (`orders.set_status`, `order_flow.change_status`) or money.
+
+**Safety nets:**
+- **Error boundaries** keep the header and navigation working if one page crashes.
+- **Rate limits** (Redis) protect login, sign-up, password reset and checkout:
+
+  | Endpoint | Limit |
+  | --- | --- |
+  | Login | 10 failed tries per email and 30 tries per IP, per 15 minutes |
+  | Sign-up | 5 per IP per hour |
+  | Checkout | 10 orders per minute |
+
+  Over the limit the API answers `429 Too Many Requests` with `Retry-After`.
+- **Order placement** is idempotent: a double click cannot create a second order.
 
 ## Load the catalogue
 
@@ -126,11 +173,32 @@ purpose, is described in [docs/SIMULATOR.md](docs/SIMULATOR.md).
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.
 
+## Testing and CI
+
+| What | Command |
+| --- | --- |
+| Backend tests + coverage (fails under 70%) | `docker compose exec -e COVERAGE_FILE=/tmp/.coverage backend pytest -p no:cacheprovider --cov` |
+| Backend lint and types | `docker compose exec backend ruff check .` and `docker compose exec backend mypy` |
+| Frontend unit tests (Vitest) | `docker compose exec frontend npm test` |
+| Frontend lint and types | `docker compose exec frontend npm run lint` and `docker compose exec frontend npm run typecheck` |
+| End-to-end (Playwright, against the running stack) | `cd frontend && npm ci && npx playwright install chromium && npm run e2e` |
+
+- **Backend tests** cover over 80% of `app/` and `commands/`.
+- **The end-to-end test** signs up a new shopper, browses, adds a product to the cart, checks out with
+  cash on delivery and finds the order in the order history. It runs at desktop (1440px) and phone
+  (390px) sizes. To use a Chrome you already have instead of downloading one, set
+  `CHROME_PATH=/usr/bin/google-chrome`.
+- **CI:** `.github/workflows/retailhub-ci.yml` (at the repository root) runs on every push and pull
+  request that touches `retailhub/`. It has three jobs:
+  - Ruff and mypy;
+  - ESLint, type check, Vitest and a production build;
+  - starts the Docker stack, runs the backend tests with coverage, seeds it and runs the Playwright test.
+
+  Secrets in CI are random throwaway values.
+
 ## Common commands
 
 ```bash
-docker compose exec backend pytest -p no:cacheprovider   # backend tests
-docker compose exec frontend npm test                    # frontend tests
 docker compose exec backend alembic upgrade head         # apply migrations (also runs on start)
 docker compose exec backend alembic check                # models and migrations agree?
 docker compose down                                      # stop (data is kept)
@@ -138,7 +206,8 @@ docker compose down -v                                   # stop and delete the d
 ```
 
 After changing `frontend/package.json` or `frontend/vite.config.ts`, run
-`docker compose up -d --build frontend`.
+`docker compose up -d --build frontend`. After changing `backend/requirements*.txt`, run
+`docker compose up -d --build backend`.
 
 See [docs/DATABASE.md](docs/DATABASE.md) for the tables and the price and stock rules.
 
@@ -159,3 +228,7 @@ If you change them later, run `docker compose down -v` first.
   Badge, Skeleton, QuantityStepper, StarRating (renders only when real reviews exist), Toaster.
 - If you add a frontend package, rebuild the container so its own `node_modules` gets it:
   `docker compose up -d --build frontend`.
+
+## Screenshots
+
+_Coming soon._

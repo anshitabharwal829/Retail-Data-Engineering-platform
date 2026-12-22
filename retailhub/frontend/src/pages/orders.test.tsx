@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRoutes } from "@/App";
 import { api } from "@/api/client";
 import { useAuth } from "@/stores/auth";
 import type { Role } from "@/types/auth";
 import type { Address, AdminOrderList, Order } from "@/types/order";
+import { preloadAdminPages } from "@/test/preload-admin";
 
 const home: Address = { id: 5, label: "home", full_name: "Asha Rao", phone: "9876543210", address_line_1: "12 MG Road",
   address_line_2: null, city: "Bengaluru", state: "Karnataka", pincode: "560001", country: "India", is_default: true };
@@ -31,6 +32,8 @@ let calls: { method: string; url: string; body: unknown }[] = [];
 function signIn(role: Role) {
   useAuth.getState().signIn({ id: 1, email: "a@example.com", first_name: "A", last_name: "B", role, is_verified: true, created_at: "" }, "t");
 }
+
+beforeAll(() => preloadAdminPages(), 30_000);
 
 beforeEach(() => {
   calls = [];

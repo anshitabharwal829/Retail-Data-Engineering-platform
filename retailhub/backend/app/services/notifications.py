@@ -5,8 +5,6 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.money import inr
-
 from app.models import (
     Notification,
     NotificationType,
@@ -16,6 +14,7 @@ from app.models import (
     ProductVariant,
     WishlistItem,
 )
+from app.services.money import inr
 
 S = OrderStatus
 

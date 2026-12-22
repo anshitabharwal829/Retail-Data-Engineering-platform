@@ -123,22 +123,24 @@ class People:
         self.taken = set(await session.scalars(select(User.email)))
 
     def _email(self, first: str, last: str) -> str:
-        f, l = re.sub(r"[^a-z]", "", first.lower()) or "user", re.sub(r"[^a-z]", "", last.lower()) or "in"
+        f, s = re.sub(r"[^a-z]", "", first.lower()) or "user", re.sub(r"[^a-z]", "", last.lower()) or "in"
         domain = self.rng.choices(list(DOMAINS), weights=list(DOMAINS.values()))[0]
         if self.rng.random() < EMAIL_TYPO:
             domain = self.rng.choice(DOMAIN_TYPOS[domain])
         for _ in range(50):
-            local = self.rng.choice([f"{f}.{l}", f"{f}{l}", f"{f}_{l}", f"{f}.{l}{self.rng.randint(1, 99)}",
-                                     f"{f[0]}{l}{self.rng.randint(10, 999)}", f"{f}{self.rng.randint(1980, 2006)}"])
+            local = self.rng.choice([f"{f}.{s}", f"{f}{s}", f"{f}_{s}", f"{f}.{s}{self.rng.randint(1, 99)}",
+                                     f"{f[0]}{s}{self.rng.randint(10, 999)}", f"{f}{self.rng.randint(1980, 2006)}"])
             email = f"{local}@{domain}"
             if email not in self.taken:
                 self.taken.add(email)
                 return email
-        email = f"{f}.{l}.{self.rng.getrandbits(32):x}@{domain}"
+        email = f"{f}.{s}.{self.rng.getrandbits(32):x}@{domain}"
         self.taken.add(email)
         return email
 
-    def _address_rows(self, user_id: int, name: str, phone: str | None, home: tuple, created: datetime, count: int) -> list[dict]:
+    def _address_rows(
+        self, user_id: int, name: str, phone: str | None, home: tuple, created: datetime, count: int, not_after: datetime
+    ) -> list[dict]:
         rows = []
         for n in range(count):
             city, state, pin, _ = home if n == 0 else self.rng.choices(CITIES, weights=[c[3] for c in CITIES])[0]
@@ -147,6 +149,8 @@ class People:
                 line_2 = self.rng.choice([self.rng.choice(LANDMARKS), f"Flat {self.rng.randint(1, 15)}0{self.rng.randint(1, 8)}",
                                           self.fake.street_name()])
             at = created + timedelta(minutes=self.rng.uniform(2, 60 * 24 * 20) if n else self.rng.uniform(2, 30))
+            if n and at >= not_after:  # a recent sign-up has not added its other addresses yet
+                break
             rows.append({
                 "user_id": user_id, "label": ["home", "work", "other"][min(n, 2)], "full_name": name,
                 "phone": phone or valid_phone(self.rng), "address_line_1": self.fake.street_address(),
@@ -156,7 +160,7 @@ class People:
             })
         return rows
 
-    async def create(self, session, count: int, registration_times: list[datetime]) -> list[Shopper]:
+    async def create(self, session, count: int, registration_times: list[datetime], not_after: datetime) -> list[Shopper]:
         """`count` shoppers plus about 3% duplicate sign-ups. The caller commits."""
         shoppers: list[Shopper] = []
         for registered in registration_times[:count]:
@@ -168,16 +172,18 @@ class People:
             if self.rng.random() < DUPLICATE_PEOPLE:  # signs up again later, spelled differently
                 which = self.rng.random()
                 again = (respell(self.rng, first), last) if which < 0.5 else (first, respell(self.rng, last))
-                people.append((*again, registered + timedelta(days=self.rng.uniform(3, 60))))
-            for f, l, when in people:
+                again_at = registered + timedelta(days=self.rng.uniform(3, 60))
+                if again_at < not_after:  # never a sign-up in the future
+                    people.append((*again, again_at))
+            for f, surname, when in people:
                 active = self.rng.random() > 0.01
                 user_id = (await session.execute(insert(User).values(
-                    email=self._email(f, l), password_hash=self.password_hash, first_name=f, last_name=l,
+                    email=self._email(f, surname), password_hash=self.password_hash, first_name=f, last_name=surname,
                     phone=stored_phone, role=UserRole.CUSTOMER, is_active=active,
                     is_verified=self.rng.random() < 0.75, created_at=when, updated_at=when,
                 ))).inserted_primary_key[0]
                 n_addresses = self.rng.choices([1, 2, 3], weights=[75, 20, 5])[0]
-                rows = self._address_rows(user_id, f"{f} {l}", stored_phone, home, when, n_addresses)
+                rows = self._address_rows(user_id, f"{f} {surname}", stored_phone, home, when, n_addresses, not_after)
                 address_ids = [(await session.execute(insert(Address).values(**row))).inserted_primary_key[0] for row in rows]
                 device, browser = device_for(self.rng)
                 shopper = Shopper(user_id, when, home[0], device, browser, self.rng.lognormvariate(0, 1), address_ids)

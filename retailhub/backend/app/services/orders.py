@@ -9,6 +9,7 @@ while the mock UPI app "waits" for two seconds. If the payment fails, the order 
 cancelled, its stock and coupon are given back and the items return to the cart.
 """
 
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -18,10 +19,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import locked
-
 from app.models import (
     Address,
-    Cart,
     CartStatus,
     ChangeType,
     Coupon,
@@ -276,10 +275,9 @@ async def release(session: AsyncSession, order: Order, *, restore_cart: bool) ->
     if restore_cart:
         user = await session.get(User, order.user_id)
         resolved = await carts.resolve(session, user, None, create=True)
+        assert resolved.cart is not None  # create=True always gives a cart
         for item in order.items:
-            try:
+            with suppress(carts.CartError):  # product withdrawn meanwhile: nothing to put back
                 await carts.add_quantity(session, resolved.cart, item.variant_id, item.quantity, cap=True)
-            except carts.CartError:
-                pass  # product withdrawn meanwhile: nothing to put back
         if usage and resolved.cart.coupon_id is None:
             resolved.cart.coupon_id = usage.coupon_id

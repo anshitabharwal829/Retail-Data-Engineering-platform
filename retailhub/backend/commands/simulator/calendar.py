@@ -44,4 +44,5 @@ def random_moment(rng: random.Random, day: date, not_before: datetime | None = N
         moment = ist_midnight_utc(day) + timedelta(hours=hour, seconds=rng.uniform(0, 3600))
         if not_before is None or moment > not_before:
             return moment
+    assert not_before is not None  # with no lower bound the first draw always returns
     return max(not_before, ist_midnight_utc(day)) + timedelta(minutes=rng.uniform(1, 30))

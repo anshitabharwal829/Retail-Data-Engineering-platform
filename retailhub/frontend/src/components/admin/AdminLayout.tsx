@@ -1,6 +1,9 @@
 import { BarChart3, FileDown, LayoutDashboard, type LucideIcon, Package, Shield, ShoppingBag, TicketPercent, Users } from "lucide-react";
+import { Suspense } from "react";
 import { NavLink, Outlet } from "react-router";
 
+import { RouteErrorBoundary } from "@/components/layout/ErrorBoundary";
+import { LoadingRegion, Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 const LINKS: { to: string; label: string; end: boolean; icon: LucideIcon }[] = [
@@ -42,7 +45,11 @@ export function AdminLayout() {
         </div>
       </nav>
       <div className="min-w-0">
-        <Outlet />
+        <RouteErrorBoundary area="This admin page">
+          <Suspense fallback={<LoadingRegion label="Loading the page"><Skeleton className="h-96" /></LoadingRegion>}>
+            <Outlet />
+          </Suspense>
+        </RouteErrorBoundary>
       </div>
     </div>
   );

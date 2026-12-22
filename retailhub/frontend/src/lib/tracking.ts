@@ -30,11 +30,11 @@ function newId(): string {
 
 /** The current session id, renewed after 30 idle minutes. Calling it counts as activity. */
 export function sessionId(now = Date.now()): string {
-  let stored: StoredSession | null = null;
+  let stored: StoredSession | null;
   try {
     stored = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null");
   } catch {
-    stored = null;
+    stored = null; // not JSON: start a new session
   }
   const id = stored && now - stored.seen < IDLE_MS && /^[A-Za-z0-9_-]{8,64}$/.test(stored.id) ? stored.id : newId();
   try {

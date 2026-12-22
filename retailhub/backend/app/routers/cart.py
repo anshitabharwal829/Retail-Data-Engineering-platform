@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_session
 from app.dependencies import get_optional_user
-from app.models import ProductImage, User
+from app.models import Cart, ProductImage, User
 from app.schemas.cart import AddItem, ApplyCoupon, CartItemOut, CartOut, Totals, UpdateItem
 from app.services import carts, wishlist
 from app.services.quote import SHIPPING_FREE_FROM
@@ -112,21 +112,22 @@ async def get_cart(response: Response, session: Session, user: OptionalUser, tok
 @router.post("/items", response_model=CartOut, status_code=201)
 async def add_item(body: AddItem, response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
     resolved = await carts.resolve(session, user, token, create=True)
+    assert resolved.cart is not None  # create=True always gives a cart
     await carts.add_quantity(session, resolved.cart, body.variant_id, body.quantity)
     return await _respond(session, response, resolved, user)
 
 
 @router.patch("/items/{item_id}", response_model=CartOut)
 async def update_item(item_id: int, body: UpdateItem, response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
-    resolved = await _existing(session, user, token)
-    await carts.set_quantity(session, resolved.cart, item_id, body.quantity)
+    resolved, cart = await _existing(session, user, token)
+    await carts.set_quantity(session, cart, item_id, body.quantity)
     return await _respond(session, response, resolved, user)
 
 
 @router.delete("/items/{item_id}", response_model=CartOut)
 async def remove_item(item_id: int, response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
-    resolved = await _existing(session, user, token)
-    await carts.remove(session, resolved.cart, item_id)
+    resolved, cart = await _existing(session, user, token)
+    await carts.remove(session, cart, item_id)
     return await _respond(session, response, resolved, user)
 
 
@@ -135,29 +136,29 @@ async def save_for_later(item_id: int, response: Response, session: Session, use
     """Move a cart line to the wishlist (needs an account: a wishlist belongs to a person)."""
     if user is None:
         raise HTTPException(401, "Log in to save items for later.")
-    resolved = await _existing(session, user, token)
-    item = next((i for i in resolved.cart.items if i.id == item_id), None)
+    resolved, cart = await _existing(session, user, token)
+    item = next((i for i in cart.items if i.id == item_id), None)
     if item is None:
         raise carts.CartError(404, "That item is not in your cart.")
     try:
         await wishlist.add(session, user, item.variant_id)
     except wishlist.WishlistError as error:
         raise carts.CartError(error.status, error.message) from None
-    await carts.remove(session, resolved.cart, item_id)
+    await carts.remove(session, cart, item_id)
     return await _respond(session, response, resolved, user)
 
 
 @router.post("/apply-coupon", response_model=CartOut)
 async def apply_coupon(body: ApplyCoupon, response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
-    resolved = await _existing(session, user, token)
+    resolved, cart = await _existing(session, user, token)
     coupon = await carts.find_coupon(session, body.code)
     if coupon is None:
         raise carts.CartError(404, "That coupon code does not exist.")
-    previous = resolved.cart.coupon_id
-    resolved.cart.coupon_id = coupon.id
-    quote, _ = await carts.quote_cart(session, resolved.cart, user)
+    previous = cart.coupon_id
+    cart.coupon_id = coupon.id
+    quote, _ = await carts.quote_cart(session, cart, user)
     if quote.coupon_error:
-        resolved.cart.coupon_id = previous
+        cart.coupon_id = previous
         await session.rollback()
         raise carts.CartError(422, quote.coupon_error)
     return await _respond(session, response, resolved, user)
@@ -165,16 +166,16 @@ async def apply_coupon(body: ApplyCoupon, response: Response, session: Session, 
 
 @router.delete("/remove-coupon", response_model=CartOut)
 async def remove_coupon(response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
-    resolved = await _existing(session, user, token)
-    resolved.cart.coupon_id = None
+    resolved, cart = await _existing(session, user, token)
+    cart.coupon_id = None
     return await _respond(session, response, resolved, user)
 
 
-async def _existing(session, user, token) -> carts.Resolved:
+async def _existing(session, user, token) -> tuple[carts.Resolved, Cart]:
     resolved = await carts.resolve(session, user, token, create=False)
     if resolved.cart is None:
         raise HTTPException(404, "Your cart is empty.")
-    return resolved
+    return resolved, resolved.cart
 
 
 def cart_error_handler(_: Request, error: carts.CartError) -> JSONResponse:

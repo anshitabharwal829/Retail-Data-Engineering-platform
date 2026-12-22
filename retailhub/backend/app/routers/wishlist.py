@@ -71,6 +71,7 @@ async def move_to_cart(item_id: int, response: Response, session: Session, user:
     """One unit goes into the cart and the item leaves the wishlist, together or not at all."""
     item = await wishlist.own(session, user, item_id)
     resolved = await carts.resolve(session, user, token, create=True)
+    assert resolved.cart is not None  # create=True always gives a cart
     await carts.add_quantity(session, resolved.cart, item.variant_id, 1)  # CartError if out of stock
     wishlist.remove(item, "moved_to_cart")
     await session.commit()

@@ -170,6 +170,7 @@ async def change_stock(variant_id: int, body: StockChange, session: Session, adm
     """Restock or correct stock. Goes through adjust_stock, so inventory_logs records it."""
     await admin_catalog.change_stock(session, admin, variant_id, body.change, body.change_type, body.notes)
     product_id = await session.scalar(select(ProductVariant.product_id).where(ProductVariant.id == variant_id))
+    assert product_id is not None  # change_stock raised 404 if the variant does not exist
     return await _saved(session, product_id)
 
 

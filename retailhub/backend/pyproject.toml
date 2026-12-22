@@ -1,0 +1,44 @@
+# Tool settings only: the app's dependencies are in requirements*.txt
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import order, bugbear, pyupgrade, simplify
+select = ["E", "W", "F", "I", "B", "UP", "SIM"]
+ignore = [
+    "B008",    # FastAPI's Depends()/Query() in argument defaults is the intended style
+    "SIM108",  # if/else blocks are sometimes clearer than a ternary
+]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest fixtures are imported into test modules and then named as arguments
+"tests/*" = ["F811", "E501"]  # and long fixture rows
+"commands/simulator/products.py" = ["E501"]  # the product vocabulary table
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "commands", "tests"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["app", "commands"]
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["app", "commands"]
+omit = ["alembic/*"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+fail_under = 70

@@ -29,7 +29,10 @@ export default function AdminOrders() {
 
   function set(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(changes)) (v ? next.set(k, v) : next.delete(k));
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
     if (!("offset" in changes)) next.delete("offset");
     setParams(next);
     setSelected(new Set());
@@ -154,7 +157,8 @@ export default function AdminOrders() {
                     checked={selected.has(r.order_number)}
                     onChange={() => {
                       const next = new Set(selected);
-                      next.has(r.order_number) ? next.delete(r.order_number) : next.add(r.order_number);
+                      if (next.has(r.order_number)) next.delete(r.order_number);
+                      else next.add(r.order_number);
                       setSelected(next);
                     }}
                     className="h-4 w-4 accent-brand"

@@ -41,6 +41,7 @@ def current_price(product: Product, variant: ProductVariant | None, now: datetim
     regular = regular_price(product, variant)
     if not sale_active(product, now):
         return regular
+    assert product.sale_price is not None  # sale_active checked it
     if variant is None or variant.price_override is None:
         return product.sale_price
     ratio = product.sale_price / product.base_price

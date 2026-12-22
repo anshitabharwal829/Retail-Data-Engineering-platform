@@ -7,6 +7,7 @@ import { AppRoutes } from "@/App";
 import { api } from "@/api/client";
 import { fromISTInput, parseAttributes, toISTInput } from "@/pages/admin/ProductEditor";
 import { useAuth } from "@/stores/auth";
+import { preloadAdminPages } from "@/test/preload-admin";
 import type { Analytics, Coupon, CustomerDetail, Dashboard, ImportReport } from "@/types/admin";
 
 const emptyCart = { items: [], item_count: 0, coupon_code: null, coupon_error: null, can_checkout: false,
@@ -38,6 +39,8 @@ const customer: CustomerDetail = {
 let gets: { url: string; params?: Record<string, unknown> }[] = [];
 let sent: { method: string; url: string; body: unknown; params?: unknown }[] = [];
 let importReport: ImportReport;
+
+beforeAll(() => preloadAdminPages(), 30_000);
 
 beforeAll(() => {
   // Recharts measures its container; jsdom has no ResizeObserver

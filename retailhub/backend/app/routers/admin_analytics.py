@@ -67,7 +67,10 @@ REPORTS = {
 
 @router.get("/analytics/{report_type}")
 async def one_report(
-    report_type: Literal["sales_by_day", "sales_by_category", "sales_by_payment_method", "top_products", "cart_outcomes", "coupons", "search", "customer_cohorts"],
+    report_type: Literal[
+        "sales_by_day", "sales_by_category", "sales_by_payment_method", "top_products",
+        "cart_outcomes", "coupons", "search", "customer_cohorts",
+    ],
     session: Session,
     _: Admin,
     date_from: date | None = None,

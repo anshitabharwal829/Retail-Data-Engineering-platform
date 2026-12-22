@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { lazy, useEffect } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
 
 import { refreshSession } from "@/api/client";
@@ -7,16 +7,6 @@ import { AdminLayout } from "@/components/admin/AdminLayout";
 import { Layout } from "@/components/layout/Layout";
 import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
 import Account from "@/pages/Account";
-import AdminAnalytics from "@/pages/admin/Analytics";
-import AdminCoupons from "@/pages/admin/Coupons";
-import AdminCustomerDetail from "@/pages/admin/CustomerDetail";
-import AdminCustomers from "@/pages/admin/Customers";
-import AdminDashboard from "@/pages/admin/Dashboard";
-import AdminOrderDetail from "@/pages/admin/OrderDetail";
-import AdminOrders from "@/pages/admin/Orders";
-import ProductEditor from "@/pages/admin/ProductEditor";
-import AdminProducts from "@/pages/admin/Products";
-import AdminReports from "@/pages/admin/Reports";
 import CartPage from "@/pages/Cart";
 import Checkout from "@/pages/Checkout";
 import OrderDetail from "@/pages/OrderDetail";
@@ -34,6 +24,18 @@ import Placeholder from "@/pages/Placeholder";
 import ProductDetail from "@/pages/ProductDetail";
 import ProductList from "@/pages/ProductList";
 import Search from "@/pages/Search";
+
+// The admin panel (and its charts) loads only when an admin opens it
+const AdminAnalytics = lazy(() => import("@/pages/admin/Analytics"));
+const AdminCoupons = lazy(() => import("@/pages/admin/Coupons"));
+const AdminCustomerDetail = lazy(() => import("@/pages/admin/CustomerDetail"));
+const AdminCustomers = lazy(() => import("@/pages/admin/Customers"));
+const AdminDashboard = lazy(() => import("@/pages/admin/Dashboard"));
+const AdminOrderDetail = lazy(() => import("@/pages/admin/OrderDetail"));
+const AdminOrders = lazy(() => import("@/pages/admin/Orders"));
+const ProductEditor = lazy(() => import("@/pages/admin/ProductEditor"));
+const AdminProducts = lazy(() => import("@/pages/admin/Products"));
+const AdminReports = lazy(() => import("@/pages/admin/Reports"));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },

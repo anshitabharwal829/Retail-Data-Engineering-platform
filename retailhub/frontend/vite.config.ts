@@ -13,7 +13,20 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
-    proxy: { "/api": apiTarget },
+    // xfwd: pass the browser's address on in X-Forwarded-For (rate limits are per IP)
+    proxy: { "/api": { target: apiTarget, xfwd: true } },
   },
-  test: { environment: "jsdom" },
+  build: {
+    rollupOptions: {
+      output: {
+        // Libraries change less often than the app: separate files stay cached between deploys
+        manualChunks: {
+          react: ["react", "react-dom", "react-router"],
+          data: ["@tanstack/react-query", "axios", "zod", "zustand"],
+        },
+      },
+    },
+  },
+  // e2e/ holds Playwright tests, run with npm run e2e
+  test: { environment: "jsdom", setupFiles: ["src/test/setup.ts"], include: ["src/**/*.test.{ts,tsx}"] },
 });

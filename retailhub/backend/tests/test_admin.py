@@ -6,9 +6,9 @@ import io
 from sqlalchemy import func, select
 
 from app.database import SessionLocal
-from app.models import Category, InventoryLog, Notification, Product, User
+from app.models import Category, InventoryLog, Notification, User
 from tests.conftest import run
-from tests.test_checkout import add, sign_up, stock
+from tests.test_checkout import sign_up, stock
 from tests.test_engagement import admin, deliver
 from tests.test_order_flow import buy, move, shop  # noqa: F401 (fixture)
 
@@ -86,10 +86,10 @@ def test_create_edit_and_restock_a_product(client, shop):
     assert stock(client, black) == 12
 
     logs = client.get(f"{API}/admin/products/{product['id']}/inventory-logs", headers=store).json()
-    assert [(l["variant_sku"], l["change_type"], l["quantity_change"], l["new_quantity"]) for l in logs][:1] == [
+    assert [(e["variant_sku"], e["change_type"], e["quantity_change"], e["new_quantity"]) for e in logs][:1] == [
         ("LAMP-1-B", "restock", 12, 12),
     ]
-    assert {l["change_type"] for l in logs} == {"restock"}  # the initial 7 is a restock too
+    assert {e["change_type"] for e in logs} == {"restock"}  # the initial 7 is a restock too
 
     # Variants: add one, rename one; images: add and make primary
     r = client.post(f"{API}/admin/products/{product['id']}/variants", json={"sku": "LAMP-1-R", "name": "Red", "initial_stock": 2}, headers=store)
@@ -232,7 +232,7 @@ def test_dashboard_and_analytics_numbers(client, shop):
     assert len(stats["revenue_by_day"]) == 30 and stats["revenue_by_day"][-1]["revenue"] == "1549.00"
     assert {s["status"]: s["count"] for s in stats["status_counts"] if s["count"]} == {"delivered": 1, "confirmed": 1, "cancelled": 1}
     assert stats["top_products"][0]["name"] == "Board Game"
-    assert [l["sku"] for l in stats["low_stock"]] == ["T1-1", "B1-1"]  # emptiest first
+    assert [v["sku"] for v in stats["low_stock"]] == ["T1-1", "B1-1"]  # emptiest first
     assert len(stats["recent_orders"]) == 3
 
     data = client.get(f"{API}/admin/analytics", headers=store).json()

@@ -10,8 +10,9 @@ import json
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from itertools import groupby
+from typing import TypedDict
 
-from sqlalchemy import func, select
+from sqlalchemy import SQLColumnExpression, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
@@ -285,10 +286,21 @@ class _Row:
             return None
 
 
-async def import_csv(session: AsyncSession, admin: User, text: str, *, dry_run: bool) -> dict:
+class ImportReportDict(TypedDict):
+    dry_run: bool
+    products_created: int
+    products_updated: int
+    variants_created: int
+    variants_updated: int
+    errors: list[str]
+
+
+async def import_csv(session: AsyncSession, admin: User, text: str, *, dry_run: bool) -> ImportReportDict:
     """Create or update products by SKU. Nothing is saved unless every row is valid.
     The stock column is the wanted stock: the difference goes through adjust_stock."""
-    report = {"dry_run": dry_run, "products_created": 0, "products_updated": 0, "variants_created": 0, "variants_updated": 0, "errors": []}
+    report: ImportReportDict = {
+        "dry_run": dry_run, "products_created": 0, "products_updated": 0, "variants_created": 0, "variants_updated": 0, "errors": [],
+    }
     reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
     missing = {"product_sku", "product_name", "category_slug", "base_price", "variant_sku"} - set(reader.fieldnames or [])
     if missing:
@@ -324,9 +336,10 @@ async def import_csv(session: AsyncSession, admin: User, text: str, *, dry_run: 
     if report["errors"]:
         return report
 
-    for sku, group in groupby(rows, key=lambda r: r.product_sku):
-        group = list(group)
+    for sku, grouped in groupby(rows, key=lambda r: r.product_sku):
+        group = list(grouped)
         first = group[0]
+        assert first.category is not None  # rows with an unknown category were reported above
         fields = dict(
             name=first.name, category_id=first.category.id, brand=first.brand, short_description=first.short,
             description=first.description, base_price=first.base_price, sale_price=first.sale_price,
@@ -385,7 +398,7 @@ async def import_csv(session: AsyncSession, admin: User, text: str, *, dry_run: 
 
 async def product_rows(session: AsyncSession, *, q: str | None, category_id: int | None, status: str | None,
                        low_stock: bool, offset: int, limit: int):
-    filters = []
+    filters: list[SQLColumnExpression[bool]] = []
     if q:
         like = f"%{q}%"
         filters.append(Product.name.like(like) | Product.sku.like(like) | Product.brand.like(like))

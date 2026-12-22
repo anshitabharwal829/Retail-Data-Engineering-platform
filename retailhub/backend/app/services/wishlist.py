@@ -27,7 +27,7 @@ async def active(session: AsyncSession, user_id: int) -> list[tuple[WishlistItem
         .where(WishlistItem.user_id == user_id, WishlistItem.removed_at.is_(None))
         .order_by(WishlistItem.created_at.desc(), WishlistItem.id.desc())
     )
-    return [tuple(row) for row in rows]
+    return [(item, variant, product) for item, variant, product in rows]
 
 
 async def add(session: AsyncSession, user: User, variant_id: int) -> tuple[WishlistItem, bool]:

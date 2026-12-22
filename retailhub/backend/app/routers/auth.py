@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,7 +17,7 @@ from app.schemas.auth import (
     TokenResponse,
     UserOut,
 )
-from app.services import security, sessions
+from app.services import rate_limit, security, sessions
 from app.utils.time import utc_now
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -48,8 +48,9 @@ async def start_session(response: Response, user: User) -> TokenResponse:
 
 @router.post("/register", status_code=201, response_model=TokenResponse)
 async def register(
-    body: RegisterRequest, response: Response, session: AsyncSession = Depends(get_session)
+    body: RegisterRequest, request: Request, response: Response, session: AsyncSession = Depends(get_session)
 ):
+    await rate_limit.hit(rate_limit.REGISTER_PER_IP, rate_limit.client_ip(request))
     # Role is never taken from the request: sign-ups are always customers
     user = User(
         email=body.email.lower(),
@@ -69,12 +70,16 @@ async def register(
 
 @router.post("/login", response_model=TokenResponse)
 async def login(
-    body: LoginRequest, response: Response, session: AsyncSession = Depends(get_session)
+    body: LoginRequest, request: Request, response: Response, session: AsyncSession = Depends(get_session)
 ):
+    await rate_limit.hit(rate_limit.LOGIN_PER_IP, rate_limit.client_ip(request))
+    await rate_limit.check(rate_limit.LOGIN_FAILURES, body.email)  # checked before the password
     user = await find_by_email(session, body.email)
     valid = security.verify_password(body.password, user.password_hash if user else None)
-    if not valid or not user.is_active:
+    if user is None or not valid or not user.is_active:  # valid implies a user was found
+        await rate_limit.hit(rate_limit.LOGIN_FAILURES, body.email)
         raise HTTPException(401, "Wrong email or password")
+    await rate_limit.reset(rate_limit.LOGIN_FAILURES, body.email)
     user.last_login_at = utc_now()
     await session.commit()
     await session.refresh(user)
@@ -103,8 +108,9 @@ async def logout(response: Response, refresh_token: str | None = Cookie(default=
 
 @router.post("/forgot-password", response_model=Message)
 async def forgot_password(
-    body: ForgotPasswordRequest, session: AsyncSession = Depends(get_session)
+    body: ForgotPasswordRequest, request: Request, session: AsyncSession = Depends(get_session)
 ):
+    await rate_limit.hit(rate_limit.FORGOT_PER_IP, rate_limit.client_ip(request))
     user = await find_by_email(session, body.email)
     if user and user.is_active:
         token = await sessions.create_reset_token(user.id)

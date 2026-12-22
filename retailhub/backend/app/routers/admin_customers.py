@@ -127,7 +127,9 @@ async def _detail(session: AsyncSession, user_id: int) -> CustomerDetail:
         activity.append(ActivityItem(at=change.created_at, kind="order" if change.from_status is None else "status",
                                      text=text, link=f"/admin/orders/{number}"))
     for review, name, slug in reviews[:20]:
-        activity.append(ActivityItem(at=review.created_at, kind="review", text=f"Reviewed {name} ({review.rating}★)", link=f"/product/{slug}"))
+        activity.append(
+            ActivityItem(at=review.created_at, kind="review", text=f"Reviewed {name} ({review.rating}★)", link=f"/product/{slug}")
+        )
     for item, name in await session.execute(
         select(WishlistItem, Product.name)
         .join(ProductVariant, ProductVariant.id == WishlistItem.variant_id)

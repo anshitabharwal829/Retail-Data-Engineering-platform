@@ -19,7 +19,7 @@ from app.schemas.order import (
     ReturnRequest,
     StatusChange,
 )
-from app.services import order_flow, orders
+from app.services import order_flow, orders, rate_limit
 from app.services.orders import CheckoutError, CheckoutRequest
 
 router = APIRouter(prefix="/api/v1/orders", tags=["orders"])
@@ -29,11 +29,11 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 async def order_out(session: AsyncSession, order: Order) -> OrderOut:
     variant_ids = [i.variant_id for i in order.items]
-    rows = await session.execute(
+    rows = (await session.execute(
         select(ProductVariant.id, Product.id, Product.slug)
         .join(Product, Product.id == ProductVariant.product_id)
         .where(ProductVariant.id.in_(variant_ids))
-    ) if variant_ids else []
+    )).all() if variant_ids else []
     products = {vid: (pid, slug) for vid, pid, slug in rows}
     images: dict[int, str] = {}
     if products:
@@ -68,7 +68,7 @@ async def order_out(session: AsyncSession, order: Order) -> OrderOut:
             OrderItemOut(
                 variant_id=i.variant_id,
                 product_slug=products.get(i.variant_id, (None, None))[1],
-                image_url=images.get(products.get(i.variant_id, (None, None))[0]),
+                image_url=images.get(products[i.variant_id][0]) if i.variant_id in products else None,
                 product_name=i.product_name_snapshot,
                 variant_name=i.variant_name_snapshot,
                 quantity=i.quantity,
@@ -98,6 +98,7 @@ async def place_order(
     user: CurrentUser,
     idempotency_key: Annotated[str, Header(min_length=8, max_length=64)],
 ):
+    await rate_limit.hit(rate_limit.CHECKOUT_PER_USER, str(user.id))
     order, created = await orders.place_order(
         session,
         user,

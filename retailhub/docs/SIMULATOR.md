@@ -90,10 +90,41 @@ product.
 | Returns | 2% of orders: a return is requested 1–6 days after delivery, the item comes back, then it is refunded. Another 0.7% of requests are rejected (back to delivered, with a note). |
 | Refunds | About 3% of orders end with `payment_status = refunded`: the returns, plus prepaid orders that were cancelled. |
 | Abandonment | About 15% of carts, by members and guests. A member who comes back within 30 days gets the old cart back, so some abandoned carts are later recovered. |
-| Reviews | About 25% of delivered lines get a review 1–20 days later. Ratings are mostly 4–5 stars, with about 10% 1-star. 7% copy an earlier review word for word or nearly. About 18% are unverified. |
+| Reviews | About 25% of delivered lines get a review 1–20 days later. Ratings are mostly 4–5 stars, with about 10% 1-star. Texts are built from sentence pieces, so ordinary reviews rarely match; 7% copy an earlier review word for word or nearly. About 18% are unverified. |
 | Page views | 10–50 per member visit, 3–20 per guest visit. Landing pages carry UTM tags (Google Ads, Facebook, Instagram, newsletter, WhatsApp) or an outside referrer. Durations are log-normal per page type, and half of the last pages have none (the tab was closed). 20% of member visits sign in only at the cart, so their first page views have no `user_id`. 15% of member visits use another device. |
-| Searches | 2–5 per member visit, 0–3 per guest visit. 20% are for things the shop does not sell, checked against the real index, so the result count is 0. Queries vary in case, with stray spaces and some typos. 45% of searches with results open one, mostly from near the top. About 35% of orders start from a search for the product. |
+| Searches | 2–5 per member visit, 0–3 per guest visit. Queries are as popular as the products they find (a word shared by many best-sellers is typed most). 20% are for things the shop does not sell, checked against the real index, so the result count is 0; these follow a power law too. Queries vary in case, with stray spaces and some typos. 45% of searches with results open one, mostly from near the top. About 35% of orders start from a search for the product. |
 | Traffic shape | Evening peak (7–10 pm IST), quiet nights, more traffic at weekends and festivals. |
+
+## Measured: the default run
+
+Development database, 2026-09-23 to 2026-12-22 IST, seed 42, `--days 90 --users 500 --orders-per-day 50-200`.
+It took 54 minutes.
+
+| Measure | Target | Result |
+| --- | --- | --- |
+| Orders | 50–200 a weekday, ×1.4 weekends, ×3 festivals | 13,512. Average per day: 118 on weekdays, 176 at weekends (1.5×), 359 in the Diwali window (3.0×) |
+| Cancelled | about 5% | 5.0% (including 1.2% declined card payments) |
+| Returned | 2% | 1.8% (a few returns were still in progress) |
+| Payment refunded | about 3% | 2.8% |
+| Cart abandonment | 15% | 14.9%, and 1,256 recovered carts |
+| Payment mix | COD 38 / UPI 35 / card 20 / wallet 7 | COD 40.3 / UPI 37.0 / card 21.1 / wallet 1.5. Only a quarter of shoppers have a wallet, and a wallet short of the total falls back to UPI. |
+| Popularity | power law | the best-selling product has 19.8% of all units |
+| Page views | 10–50 per member visit | 1,050,659 in total, 31.5 per member visit |
+| Searches | 20% with no results | 111,360 searches, 19.2% with no results, 48% click-through |
+| Reviews | mostly 4–5 stars, some 1-star | 3,329 reviews: 75.9% are 4–5 stars, 9.9% are 1-star, 9.2% are unverified |
+| Wrong phone format / no phone | 5% / 8% | 5.4% / 9.1% of customers |
+| Email domain typos | 3% | 2.7% |
+| Duplicate people | 3% | 14 pairs (same phone, respelled name) |
+| No `address_line_2` | 10–15% | 12.7% |
+| City not in Title Case | mixed | 27.2% |
+| No description | some | 10.5% of all products (12.2% of generated ones) |
+
+Notes on this run:
+- **Review texts.** It used the first version of the review texts, a small fixed list, so most texts repeat. The current
+  generator builds texts from sentence pieces: chance repeats are about 2%, and the 7% of copied reviews stand out.
+- **Re-dated rows.** It also dated a few rows in the future: 3 duplicate sign-ups and 9 later addresses. These were
+  re-dated by hand to times between the person's sign-up and the end of the run, and the simulator no longer does
+  this.
 
 ## Deliberately messy data
 

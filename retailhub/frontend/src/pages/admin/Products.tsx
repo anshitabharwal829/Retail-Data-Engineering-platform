@@ -92,7 +92,10 @@ export default function AdminProducts() {
 
   function set(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(changes)) (v ? next.set(k, v) : next.delete(k));
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
     if (!("offset" in changes)) next.delete("offset");
     setParams(next);
   }

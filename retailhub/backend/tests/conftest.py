@@ -14,11 +14,11 @@ os.environ["UPI_DELAY_SECONDS"] = "0"
 os.environ["ABANDONED_CART_SWEEP"] = "false"
 
 import pytest
-from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from alembic import command
 from app.database import SessionLocal, engine
 from app.main import app
 from app.models import Base
