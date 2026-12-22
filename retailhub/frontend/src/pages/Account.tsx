@@ -1,4 +1,4 @@
-import { ChevronRight, Package, ShoppingCart, User } from "lucide-react";
+import { Bell, ChevronRight, Heart, MessageSquareText, Package, ShoppingCart, User } from "lucide-react";
 import { Link } from "react-router";
 
 import { useAuth } from "@/stores/auth";
@@ -31,6 +31,9 @@ export default function Account() {
         <ul className="grid content-start gap-3">
           {[
             { to: "/account/orders", icon: Package, title: "My orders", text: "Track, cancel or return" },
+            { to: "/account/wishlist", icon: Heart, title: "Wishlist", text: "Things you saved for later" },
+            { to: "/account/reviews", icon: MessageSquareText, title: "My reviews", text: "What you said about your buys" },
+            { to: "/account/notifications", icon: Bell, title: "Notifications", text: "Order and stock updates" },
             { to: "/cart", icon: ShoppingCart, title: "My cart", text: "Pick up where you left off" },
           ].map(({ to, icon: Icon, title, text }) => (
             <li key={to}>

@@ -18,6 +18,9 @@ import Login from "@/pages/auth/Login";
 import Register from "@/pages/auth/Register";
 import ResetPassword from "@/pages/auth/ResetPassword";
 import Home from "@/pages/Home";
+import MyReviews from "@/pages/MyReviews";
+import Notifications from "@/pages/Notifications";
+import Wishlist from "@/pages/Wishlist";
 import NotFound from "@/pages/NotFound";
 import Placeholder from "@/pages/Placeholder";
 import ProductDetail from "@/pages/ProductDetail";
@@ -47,6 +50,9 @@ export function AppRoutes() {
           <Route path="checkout" element={<Checkout />} />
           <Route path="orders/:orderNumber" element={<OrderDetail />} />
           <Route path="account/orders" element={<OrderHistory />} />
+          <Route path="account/wishlist" element={<Wishlist />} />
+          <Route path="account/reviews" element={<MyReviews />} />
+          <Route path="account/notifications" element={<Notifications />} />
         </Route>
         <Route element={<ProtectedRoute roles={["admin"]} />}>
           <Route path="admin" element={<AdminLayout />}>

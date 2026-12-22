@@ -11,6 +11,8 @@ import { PriceTag } from "@/components/product/PriceTag";
 import { ProductGrid } from "@/components/product/ProductGrid";
 import { StockBadge } from "@/components/product/StockBadge";
 import { VariantSelector } from "@/components/product/VariantSelector";
+import { WishlistButton } from "@/components/engagement/WishlistButton";
+import { ReviewsSection } from "@/components/review/ReviewsSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { QuantityStepper } from "@/components/ui/quantity-stepper";
@@ -106,7 +108,11 @@ function ProductView({ product }: { product: Product }) {
           <div>
             {product.brand && <p className="text-xs font-semibold uppercase tracking-widest text-brand">{product.brand}</p>}
             <h1 className="mt-2 text-3xl font-bold leading-tight text-ink sm:text-4xl">{product.name}</h1>
-            <StarRating average={product.rating_average} count={product.rating_count} className="mt-2 text-sm" />
+            {product.rating_count ? (
+              <a href="#reviews" className="mt-2 inline-block rounded-lg hover:opacity-80">
+                <StarRating average={product.rating_average} count={product.rating_count} className="text-sm" />
+              </a>
+            ) : null}
             {product.short_description && <p className="mt-3 text-base text-slate-600">{product.short_description}</p>}
           </div>
 
@@ -143,6 +149,10 @@ function ProductView({ product }: { product: Product }) {
               <Button size="lg" variant="accent" className="flex-1 sm:flex-none" onClick={() => add(true)} disabled={!sellable || addToCart.isPending}>
                 <Zap aria-hidden /> Buy now
               </Button>
+              <WishlistButton
+                variantId={variant?.id}
+                label={`${product.name}${variant && variant.name !== "Standard" ? ` (${variant.name})` : ""}`}
+              />
             </div>
             {addToCart.isError && <p role="alert" className="text-sm text-danger">{errorMessage(addToCart.error)}</p>}
           </div>
@@ -175,6 +185,8 @@ function ProductView({ product }: { product: Product }) {
           </section>
         </div>
       </div>
+
+      <ReviewsSection slug={product.slug} />
 
       {related.data && related.data.length > 0 && (
         <section className="mt-20">

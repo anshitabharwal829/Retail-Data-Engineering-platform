@@ -43,6 +43,14 @@
   --shadow-pop: 0 20px 40px -12px rgb(30 27 75 / 0.3);
 
   --animate-toast-in: toast-in 200ms ease-out;
+  --animate-wiggle: wiggle 900ms ease-in-out 1;
+  @keyframes wiggle {
+    0%, 100% { transform: rotate(0); }
+    20% { transform: rotate(14deg); }
+    40% { transform: rotate(-12deg); }
+    60% { transform: rotate(8deg); }
+    80% { transform: rotate(-4deg); }
+  }
   @keyframes toast-in {
     from { opacity: 0; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }

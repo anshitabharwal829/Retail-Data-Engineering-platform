@@ -36,7 +36,7 @@ from app.models import (
     User,
     Wallet,
 )
-from app.services import carts, payments, pricing
+from app.services import carts, notifications, payments, pricing
 from app.services.inventory import InsufficientStock, adjust_stock
 
 IST = timedelta(hours=5, minutes=30)
@@ -66,13 +66,16 @@ async def set_status(
     changed_by: int | None = None,
     notes: str | None = None,
 ) -> None:
-    """The only way to change order.status: it always writes order_status_history."""
+    """The only way to change order.status: it always writes order_status_history
+    and tells the customer through an in-app notification."""
+    previous = order.status
     order.history.append(
         OrderStatusHistory(
-            order_id=order.id, from_status=order.status, to_status=to, changed_by=changed_by, notes=notes
+            order_id=order.id, from_status=previous, to_status=to, changed_by=changed_by, notes=notes
         )
     )
     order.status = to
+    notifications.order_status_changed(session, order, previous, to, notes)
     now = pricing.utc_now()
     if to == OrderStatus.CANCELLED:
         order.cancelled_at = now

@@ -31,9 +31,15 @@ This file grows with each phase.
 | `order_items` | **Order-line grain**: one row per variant in an order. |
 | `order_status_history` | Every status change, including the first. |
 | `order_sequences` | Daily counter behind order numbers such as `RH-20261222-0001`. |
+| `reviews` | One review per customer per product, linked to the delivered order line that proves the purchase. |
+| `review_helpful_votes` | Who found which review helpful; one vote per person per review. Not in the original list. |
+| `wishlists` | Saved variants. Removing stamps `removed_at` (and `removed_reason`), so add/remove history stays. |
+| `notifications` | In-app messages: order updates and back-in-stock alerts. `reference_type`/`reference_id` say what it is about. |
 
-Additions to the original column lists: `carts.coupon_id`, `addresses.is_active`
-and `orders.idempotency_key`.
+Additions to the original column lists: `carts.coupon_id`, `addresses.is_active`,
+`orders.idempotency_key`, `products.rating_average` / `products.rating_count`,
+`wishlists.removed_at` / `removed_reason` / `updated_at`, and `updated_at` on
+`notifications`.
 
 ## Price rule
 
@@ -154,3 +160,23 @@ Meilisearch holds a copy of active products for ranking and typo tolerance.
 It returns ids only. Prices and stock always come from MySQL. Rebuild it with
 `python -m commands.reindex_search`. A rebuild swaps in a new index, so search
 keeps working while it runs.
+
+## Reviews, wishlists and notifications
+
+- **Who can review:** only a customer with an order line for the product whose order
+  reached them (delivered, or later returned/refunded). The review stores that
+  `order_item_id` and `is_verified_purchase = true`. One review per product per
+  customer (unique key); it can be edited, never deleted. Moderation hides a review
+  with `is_visible = false`.
+- **Stored rating:** `products.rating_average` and `rating_count` are recomputed from
+  visible reviews in the same transaction as every review change, so product lists
+  can sort and filter by rating without a join. Search gets the new rating right
+  after the commit; if Meilisearch is down, `commands.reindex_search` repairs it.
+- **Wishlists:** like carts, a computed `active_key` (1 while on the list, NULL once
+  removed) allows each variant on a list once while keeping removed rows.
+  `removed_reason` is `removed` or `moved_to_cart`.
+- **Notifications** are written in the same transaction as the change they describe:
+  - every order status change (`orders.set_status`) except the first "pending" one;
+  - stock going from 0 to more than 0 (`inventory.adjust_stock`) for everyone with
+    that variant on their wishlist, skipped if they already have an unread notice
+    for that product.

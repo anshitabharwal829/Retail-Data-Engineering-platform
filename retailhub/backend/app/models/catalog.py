@@ -84,6 +84,9 @@ class Product(TimestampMixin, Base):
     tags: Mapped[list[str] | None] = mapped_column(JSON)
     is_active: Mapped[bool] = mapped_column(server_default=true())
     is_featured: Mapped[bool] = mapped_column(server_default=false())
+    # Kept in step with visible reviews by services.reviews.refresh_rating (same transaction)
+    rating_average: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    rating_count: Mapped[int] = mapped_column(server_default=text("0"))
 
     category: Mapped[Category] = relationship(lazy="joined")
     images: Mapped[list["ProductImage"]] = relationship(

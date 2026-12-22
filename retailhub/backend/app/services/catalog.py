@@ -23,7 +23,7 @@ from app.schemas.catalog import (
 )
 from app.services import pricing
 
-Sort = Literal["newest", "price_asc", "price_desc"]
+Sort = Literal["newest", "price_asc", "price_desc", "rating"]
 
 
 class BadCursor(ValueError):
@@ -114,6 +114,8 @@ def _summary(product: Product, image_url: str | None, in_stock: bool, now: datet
         image_url=image_url,
         in_stock=in_stock,
         is_featured=product.is_featured,
+        rating_average=product.rating_average,
+        rating_count=product.rating_count,
     )
 
 
@@ -139,6 +141,7 @@ async def list_products(
     in_stock: bool = False,
     featured: bool = False,
     on_sale: bool = False,
+    min_rating: int | None = None,
     sort: Sort = "newest",
     limit: int = 24,
     cursor: str | None = None,
@@ -164,6 +167,8 @@ async def list_products(
         filters.append(Product.is_featured)
     if on_sale:
         filters.append(price < Product.base_price)
+    if min_rating:
+        filters.append(Product.rating_average >= min_rating)
 
     # Brand counts ignore the brand filter itself, so other brands stay selectable
     brand_rows = await session.execute(
@@ -180,6 +185,10 @@ async def list_products(
     if sort == "newest":
         order = (Product.created_at.desc(), Product.id.desc())
         sort_value = Product.created_at
+    elif sort == "rating":
+        # Unrated products go last; ties on rating keep a stable id order
+        sort_value = func.coalesce(Product.rating_average, 0)
+        order = (sort_value.desc(), Product.id.desc())
     else:
         direction = "asc" if sort == "price_asc" else "desc"
         order = (getattr(price, direction)(), getattr(Product.id, direction)())

@@ -11,6 +11,13 @@ from app.models.catalog import (
     ProductVariant,
     ReferenceType,
 )
+from app.models.engagement import (
+    Notification,
+    NotificationType,
+    Review,
+    ReviewHelpfulVote,
+    WishlistItem,
+)
 from app.models.order import (
     Coupon,
     CouponUsage,
@@ -30,5 +37,6 @@ __all__ = [
     "ChangeType", "Coupon", "CouponUsage", "DiscountType", "InventoryLog", "Order",
     "OrderItem", "OrderSequence", "OrderStatus", "OrderStatusHistory", "PaymentMethod",
     "PaymentStatus", "Product", "ProductImage", "ProductVariant", "ReferenceType",
-    "User", "UserRole", "Wallet",
+    "User", "UserRole", "Wallet", "Notification", "NotificationType", "Review",
+    "ReviewHelpfulVote", "WishlistItem",
 ]

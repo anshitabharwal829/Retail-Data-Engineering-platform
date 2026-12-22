@@ -7,6 +7,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { useFilterParams } from "@/hooks/useFilterParams";
 import type { FacetValue } from "@/types/catalog";
+import { Stars } from "@/components/ui/star-rating";
 
 interface Props {
   brands: FacetValue[];
@@ -30,14 +31,14 @@ export function FilterSidebar({ brands, categories, state }: Props) {
     update({ brand: selected });
   }
 
-  const active = filters.brand.length > 0 || filters.min_price || filters.max_price || filters.in_stock;
+  const active = filters.brand.length > 0 || filters.min_price || filters.max_price || filters.in_stock || filters.min_rating;
 
   return (
     <details open className="group rounded-2xl border border-border/70 bg-white p-5 shadow-card md:sticky md:top-36">
       <summary className="flex cursor-pointer items-center gap-2 font-semibold md:pointer-events-none md:mb-1 md:list-none">
         <SlidersHorizontal className="size-4 text-brand" aria-hidden /> Filters
       </summary>
-      <div className="mt-4 grid gap-6 divide-y divide-border [&>*:not(:first-child)]:pt-5">
+      <div className="mt-4 grid divide-y divide-border [&>*]:py-5 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
         {categories && categories.length > 0 && (
           <section>
             <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Category</h2>
@@ -91,6 +92,25 @@ export function FilterSidebar({ brands, categories, state }: Props) {
           </fieldset>
         )}
 
+        <fieldset>
+          <legend className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Customer rating</legend>
+          <div className="grid gap-1.5">
+            {[4, 3].map((stars) => (
+              <label key={stars} className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700 hover:text-ink">
+                <input
+                  type="radio"
+                  name="min_rating"
+                  checked={filters.min_rating === String(stars)}
+                  onChange={() => update({ min_rating: String(stars) })}
+                  className="size-4 accent-brand"
+                />
+                <span className="flex" aria-hidden><Stars value={stars} className="size-3.5" /></span>
+                <span>{stars}★ & up</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
         <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium">
           <input
             type="checkbox"
@@ -105,7 +125,7 @@ export function FilterSidebar({ brands, categories, state }: Props) {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => update({ brand: null, min_price: null, max_price: null, in_stock: null })}
+            onClick={() => update({ brand: null, min_price: null, max_price: null, in_stock: null, min_rating: null })}
           >
             Clear all filters
           </Button>
@@ -124,6 +144,7 @@ export function SortSelect({ value, onChange, withRelevance = false }: { value: 
         <option value={withRelevance ? "newest" : ""}>Newest</option>
         <option value="price_asc">Price: low to high</option>
         <option value="price_desc">Price: high to low</option>
+        <option value="rating">Top rated</option>
       </Select>
     </label>
   );

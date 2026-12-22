@@ -25,7 +25,7 @@ export interface ProductSummary {
   in_stock: boolean;
   is_featured: boolean;
   /** Filled in once reviews exist (phase A5); the card shows stars only then. */
-  rating_average?: number | null;
+  rating_average?: string | null; // "4.33": decimals travel as strings
   rating_count?: number | null;
 }
 

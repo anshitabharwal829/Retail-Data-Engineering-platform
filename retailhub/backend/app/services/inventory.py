@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import locked
 
 from app.models import ChangeType, InventoryLog, ProductVariant, ReferenceType
+from app.services import notifications
 
 
 class InsufficientStock(Exception):
@@ -48,5 +49,7 @@ async def adjust_stock(
         created_by=created_by,
     )
     session.add(log)
+    if previous == 0 and new > 0:
+        await notifications.back_in_stock(session, variant)
     await session.flush()
     return log

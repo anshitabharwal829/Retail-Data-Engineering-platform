@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A4 (order management), plus a UI restyle.**
+**Current phase: A5 (reviews, wishlist, notifications).**
 
 ## Setup
 
@@ -77,6 +77,19 @@ bulk), cancel them and handle returns. Customers see their orders under
 **My orders** (`/account/orders`), where they can cancel before shipping and ask
 for a return within 7 days of delivery. The allowed moves are listed in
 [docs/DATABASE.md](docs/DATABASE.md).
+
+### Reviews, wishlist and notifications
+
+- **Reviews:** only customers whose order was delivered can review a product. Try it
+  as `customer@example.com` on *The Monsoon Letters* (delivered in the dev data).
+  The product page shows the average, a 5★–1★ chart (click a bar to filter) and
+  "Helpful" votes. Product cards show stars once a product has reviews, and lists
+  can be sorted by **Top rated** or filtered to 4★ & up.
+- **Wishlist:** the heart on a product page, **Save for later** in the cart, and
+  `/account/wishlist` with **Move to cart**.
+- **Notifications:** the bell in the header (checked every 30 seconds) lists order
+  updates and back-in-stock alerts; `/account/notifications` has the full list.
+  Move an order through the admin pages to see them arrive.
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.

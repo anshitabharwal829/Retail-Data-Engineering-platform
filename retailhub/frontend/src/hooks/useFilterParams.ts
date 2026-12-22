@@ -9,6 +9,7 @@ export function useFilterParams() {
     min_price: params.get("min_price") ?? "",
     max_price: params.get("max_price") ?? "",
     in_stock: params.get("in_stock") === "1",
+    min_rating: params.get("min_rating") ?? "",
     sort: params.get("sort") ?? "",
   };
 

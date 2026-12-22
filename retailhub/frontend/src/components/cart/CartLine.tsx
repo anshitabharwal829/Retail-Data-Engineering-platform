@@ -1,12 +1,14 @@
-import { Trash2 } from "lucide-react";
+import { Heart, Trash2 } from "lucide-react";
 import { Link } from "react-router";
 
 import { useRemoveCartItem, useUpdateCartItem } from "@/api/cart";
 import { errorMessage } from "@/api/client";
+import { useSaveForLater } from "@/api/engagement";
 import { Button } from "@/components/ui/button";
 import { QuantityStepper } from "@/components/ui/quantity-stepper";
 import { formatINR } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/stores/auth";
 import type { CartItem } from "@/types/cart";
 
 const MAX = 10;
@@ -14,9 +16,11 @@ const MAX = 10;
 export function CartLine({ item }: { item: CartItem }) {
   const update = useUpdateCartItem();
   const remove = useRemoveCartItem();
+  const save = useSaveForLater();
+  const signedIn = useAuth((s) => s.user !== null);
   const most = Math.min(MAX, item.stock_quantity);
   const priceChanged = item.unit_price !== item.price_when_added;
-  const error = update.error ?? remove.error;
+  const error = update.error ?? remove.error ?? save.error;
 
   return (
     <li className={cn("flex gap-4 p-4 sm:p-5", item.problem && "bg-red-50/60")}>
@@ -51,6 +55,11 @@ export function CartLine({ item }: { item: CartItem }) {
           <Button variant="ghost" size="sm" className="text-slate-500 hover:bg-red-50 hover:text-danger" onClick={() => remove.mutate(item.id)} disabled={remove.isPending}>
             <Trash2 aria-hidden /> Remove
           </Button>
+          {signedIn && (
+            <Button variant="ghost" size="sm" className="text-slate-500 hover:bg-rose-50 hover:text-rose-600" onClick={() => save.mutate(item.id)} disabled={save.isPending}>
+              <Heart aria-hidden /> Save for later
+            </Button>
+          )}
         </div>
       </div>
     </li>

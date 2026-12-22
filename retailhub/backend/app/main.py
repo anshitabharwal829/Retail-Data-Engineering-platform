@@ -1,14 +1,17 @@
 import logging
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.redis_client import redis_client
-from app.routers import account, admin_orders, auth, cart, catalog, orders, users
+from app.routers import account, admin_orders, auth, cart, catalog, notifications, orders, reviews, users, wishlist
 from app.services.carts import CartError
 from app.services.orders import CheckoutError
+from app.services.reviews import ReviewError
+from app.services.wishlist import WishlistError
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -22,6 +25,17 @@ app.include_router(account.router)
 app.include_router(orders.router)
 app.include_router(admin_orders.router)
 app.add_exception_handler(CheckoutError, orders.checkout_error_handler)
+app.include_router(reviews.router)
+app.include_router(wishlist.router)
+app.include_router(notifications.router)
+
+
+async def _service_error(_: Request, error: ReviewError | WishlistError) -> JSONResponse:
+    return JSONResponse(status_code=error.status, content={"detail": error.message})
+
+
+app.add_exception_handler(ReviewError, _service_error)
+app.add_exception_handler(WishlistError, _service_error)
 
 
 @app.get("/api/v1/health")

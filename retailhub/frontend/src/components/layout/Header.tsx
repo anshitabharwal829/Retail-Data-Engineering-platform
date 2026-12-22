@@ -1,8 +1,9 @@
-import { LayoutDashboard, LogOut, ShoppingCart, Store, User } from "lucide-react";
+import { Heart, LayoutDashboard, LogOut, ShoppingCart, Store, User } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 
 import { logout } from "@/api/auth";
 import { useCart } from "@/api/cart";
+import { NotificationBell } from "@/components/engagement/NotificationBell";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/stores/auth";
 
@@ -46,6 +47,14 @@ export function Header() {
               <span className="hidden max-w-24 truncate sm:inline">{user.first_name}</span>
               <span className="sr-only sm:hidden">{user.first_name}</span>
             </Link>
+          )}
+          {user && (
+            <>
+              <Link to="/account/wishlist" className={iconLink} aria-label="Wishlist" title="Wishlist">
+                <Heart className="size-5" aria-hidden />
+              </Link>
+              <NotificationBell />
+            </>
           )}
           <Link to="/cart" className={iconLink} aria-label={`Cart, ${count} ${count === 1 ? "item" : "items"}`}>
             <span className="relative">

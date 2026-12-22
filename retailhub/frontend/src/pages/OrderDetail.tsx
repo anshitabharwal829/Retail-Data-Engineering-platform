@@ -1,4 +1,4 @@
-import { CheckCircle2, MapPin, Receipt, Truck } from "lucide-react";
+import { CheckCircle2, MapPin, Receipt, Star, Truck } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
@@ -78,6 +78,11 @@ export default function OrderDetail() {
                   )}
                   {item.variant_name !== "Standard" && <p className="text-muted-foreground">{item.variant_name}</p>}
                   <p>{item.quantity} × {formatINR(item.unit_price)}</p>
+                  {o.status === "delivered" && item.product_slug && (
+                    <Link to={`/product/${item.product_slug}#reviews`} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-brand hover:text-brand-800">
+                      <Star className="size-3.5" aria-hidden /> Rate this product
+                    </Link>
+                  )}
                 </div>
                 <p className="font-bold tabular-nums">{formatINR(item.line_total)}</p>
               </li>

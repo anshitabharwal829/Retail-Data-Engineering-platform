@@ -30,6 +30,8 @@ class ProductSummary(BaseModel):
     image_url: str | None
     in_stock: bool
     is_featured: bool
+    rating_average: Decimal | None = None
+    rating_count: int = 0
 
 
 class FacetValue(BaseModel):

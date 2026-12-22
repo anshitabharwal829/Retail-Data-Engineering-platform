@@ -11,7 +11,7 @@ from app.database import get_session
 from app.dependencies import get_optional_user
 from app.models import ProductImage, User
 from app.schemas.cart import AddItem, ApplyCoupon, CartItemOut, CartOut, Totals, UpdateItem
-from app.services import carts
+from app.services import carts, wishlist
 from app.services.quote import SHIPPING_FREE_FROM
 
 router = APIRouter(prefix="/api/v1/cart", tags=["cart"])
@@ -126,6 +126,23 @@ async def update_item(item_id: int, body: UpdateItem, response: Response, sessio
 @router.delete("/items/{item_id}", response_model=CartOut)
 async def remove_item(item_id: int, response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
     resolved = await _existing(session, user, token)
+    await carts.remove(session, resolved.cart, item_id)
+    return await _respond(session, response, resolved, user)
+
+
+@router.post("/items/{item_id}/save-for-later", response_model=CartOut)
+async def save_for_later(item_id: int, response: Response, session: Session, user: OptionalUser, token: GuestToken = None):
+    """Move a cart line to the wishlist (needs an account: a wishlist belongs to a person)."""
+    if user is None:
+        raise HTTPException(401, "Log in to save items for later.")
+    resolved = await _existing(session, user, token)
+    item = next((i for i in resolved.cart.items if i.id == item_id), None)
+    if item is None:
+        raise carts.CartError(404, "That item is not in your cart.")
+    try:
+        await wishlist.add(session, user, item.variant_id)
+    except wishlist.WishlistError as error:
+        raise carts.CartError(error.status, error.message) from None
     await carts.remove(session, resolved.cart, item_id)
     return await _respond(session, response, resolved, user)
 

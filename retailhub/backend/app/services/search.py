@@ -5,6 +5,7 @@ read from MySQL, so a search result never shows an out-of-date price.
 """
 
 import asyncio
+import logging
 from typing import Any
 
 import httpx
@@ -22,10 +23,13 @@ class SearchUnavailable(Exception):
     pass
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 INDEX_SETTINGS = {
     "searchableAttributes": ["name", "brand", "category_names", "tags", "short_description", "description"],
-    "filterableAttributes": ["category_slugs", "brand", "price", "in_stock"],
-    "sortableAttributes": ["price", "created_at"],
+    "filterableAttributes": ["category_slugs", "brand", "price", "in_stock", "rating"],
+    "sortableAttributes": ["price", "created_at", "rating"],
     "faceting": {"maxValuesPerFacet": 50},
 }
 
@@ -76,6 +80,7 @@ async def build_documents(session: AsyncSession) -> list[dict[str, Any]]:
                 "price": float(pricing.current_price(p, None, now)),  # filter/sort only
                 "in_stock": any(_sellable(v) for v in p.variants),
                 "created_at": int(p.created_at.timestamp()),
+                "rating": float(p.rating_average or 0),  # sort only
             }
         )
     return docs
@@ -125,6 +130,7 @@ async def search(
     max_price: float | None,
     in_stock: bool,
     sort: str | None,
+    min_rating: int | None = None,
     limit: int,
     offset: int,
 ) -> tuple[list[int], int, dict[str, dict[str, int]]]:
@@ -139,6 +145,8 @@ async def search(
         filters.append(f"price <= {max_price}")
     if in_stock:
         filters.append("in_stock = true")
+    if min_rating:
+        filters.append(f"rating >= {int(min_rating)}")
     body: dict[str, Any] = {
         "q": q,
         "limit": limit,
@@ -153,6 +161,8 @@ async def search(
         body["sort"] = ["price:desc"]
     elif sort == "newest":
         body["sort"] = ["created_at:desc"]
+    elif sort == "rating":
+        body["sort"] = ["rating:desc"]
     try:
         async with _client() as client:
             response = await client.post(f"/indexes/{settings.meili_index}/search", json=body)
@@ -168,3 +178,15 @@ async def search(
 async def category_names(session: AsyncSession) -> dict[str, str]:
     rows = await session.execute(select(Category.slug, Category.name))
     return dict(rows.all())
+
+
+async def update_rating(product_id: int, rating: float) -> None:
+    """Best effort after a review. If Meilisearch is down, `commands.reindex_search` repairs it later."""
+    try:
+        async with _client() as client:
+            response = await client.put(
+                f"/indexes/{settings.meili_index}/documents", json=[{"id": product_id, "rating": rating}]
+            )
+            response.raise_for_status()
+    except httpx.HTTPError:
+        logger.warning("could not update search rating for product %s", product_id, exc_info=True)

@@ -19,6 +19,7 @@ export interface ProductFilters {
   in_stock?: boolean;
   featured?: boolean;
   on_sale?: boolean;
+  min_rating?: string;
   sort?: string;
   limit?: number;
 }
