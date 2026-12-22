@@ -31,3 +31,13 @@ def require_roles(*roles: UserRole) -> Callable:
         return user
 
     return check
+
+
+async def get_optional_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    session: AsyncSession = Depends(get_session),
+) -> User | None:
+    """No token: a guest. A bad or expired token is still a 401, so the client refreshes."""
+    if credentials is None:
+        return None
+    return await get_current_user(credentials, session)

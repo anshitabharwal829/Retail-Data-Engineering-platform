@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Current phase: A2 (product catalogue and search).**
+**Current phase: A3 (cart, coupons and checkout).**
 
 ## Setup
 
@@ -32,8 +32,9 @@ If a port is already in use, change it in `.env`.
 docker compose exec backend python -m commands.seed_catalog
 ```
 
-This loads 31 categories and 62 products (166 variants) from `seed/`, creates the
-dev accounts below, and builds the search index. Running it again adds only what
+This loads 31 categories, 62 products (166 variants) and 6 coupons from `seed/`,
+creates the dev accounts below (the customer gets ₹5,000 of mock wallet money),
+and builds the search index. Running it again adds only what
 is missing. Brands and products are made up. To change the seed files, edit and run
 `python seed/generate.py seed` (same output every time).
 
@@ -51,6 +52,22 @@ docker compose exec backend python -m commands.seed_users
 
 This creates `admin@example.com`, `seller@example.com` and `customer@example.com`,
 all with the `SEED_PASSWORD` from your `.env`. New sign-ups are always customers.
+
+### Trying checkout
+
+All payments are mock. Nothing real is charged.
+
+| Method | What happens |
+| --- | --- |
+| Cash on delivery | Order confirmed, payment pending |
+| UPI | Approved after a 2-second wait |
+| Card `4111 1111 1111 1111` | Approved |
+| Card `4000 0000 0000 0002` | Declined: the order is cancelled and the items go back to your cart |
+| Wallet | Paid from the balance, if it is enough |
+
+Coupons to try: `WELCOME10` (10%, once per customer), `FLAT100` (over ₹999),
+`BOOKS20` (books only), `FIRST50` (first 50 orders), `MONSOON15` (expired) and
+`DIWALI25` (not started yet).
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.

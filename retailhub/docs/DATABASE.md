@@ -23,6 +23,17 @@ This file grows with each phase.
 | `product_images` | One to three pictures per product. One has `is_primary = true`. |
 | `product_variants` | What is actually bought, such as "Blue / 256 GB". Holds the stock. |
 | `inventory_logs` | Every stock movement, with the quantity before and after. |
+| `addresses` | A user's saved addresses. Never edited in place (see below). |
+| `wallets` | Mock prepaid balance, one row per user. Not in the original list; needed for wallet payments. |
+| `carts`, `cart_items` | Guest carts (cookie token in `session_id`) and user carts. |
+| `coupons`, `coupon_usage` | Discount codes, and one usage row per order that used one. |
+| `orders` | One row per order, with the money summary. |
+| `order_items` | **Order-line grain**: one row per variant in an order. |
+| `order_status_history` | Every status change, including the first. |
+| `order_sequences` | Daily counter behind order numbers such as `RH-20261222-0001`. |
+
+Additions to the original column lists: `carts.coupon_id`, `addresses.is_active`
+and `orders.idempotency_key`.
 
 ## Price rule
 
@@ -45,6 +56,69 @@ row (`SELECT ... FOR UPDATE`), updates `stock_quantity` and writes an
 
 So for every variant, `stock_quantity` equals the sum of its
 `inventory_logs.quantity_change`. That is a useful data-quality check later.
+
+## Cart rules
+
+- **One active cart per owner, enforced by MySQL.** `carts.active_key` is a generated
+  column: 1 when `status = 'active'`, otherwise NULL. Unique indexes on
+  `(user_id, active_key)` and `(session_id, active_key)` allow any number of old
+  carts but only one active one.
+- **Guest carts merge at login.** Quantities are added and capped at the stock
+  available. The guest cart becomes `merged`.
+- `cart_items.unit_price_snapshot` is the price when the item was added. The cart
+  always charges the current price and shows the old one if it changed.
+- Cart lines are working state, so removing one deletes the row. Everything else is
+  kept (carts become `merged`, `converted` or `abandoned`).
+
+## Money rules for an order
+
+- `subtotal` = sum of current price × quantity.
+- `discount_amount` comes from the coupon. It is spread over the lines that qualify,
+  in proportion to their value, and the last line takes the rounding remainder.
+- **`order_items.line_total` is exact** and is the figure to use for revenue:
+  `SUM(line_total) = subtotal - discount_amount` for every order.
+  `discount_per_unit` and `tax_per_unit` are rounded to the paisa, for display.
+- Prices include 18% GST. `tax_amount` is the GST contained in the total, not
+  added on top.
+- `shipping_amount` is ₹49 when the order is under ₹499 after discount, else 0.
+- `total_amount = subtotal - discount_amount + shipping_amount`.
+- Code: `backend/app/services/quote.py`. The cart page and checkout both use it.
+
+## Checkout
+
+1. **One transaction** locks the coupon, the wallet and the stock rows (always in
+   that order, so two checkouts never deadlock), numbers the order, creates it with
+   its lines and its first history row, deducts stock through `adjust_stock`,
+   records the coupon use and closes the cart.
+2. **Then the payment runs**, outside the transaction, so the 2-second UPI wait
+   holds no locks. If it fails, the order is cancelled, stock and the coupon use
+   are given back (with `inventory_logs` rows of type `restock`), and the items
+   return to the cart.
+
+| Method | `status` after checkout | `payment_status` |
+| --- | --- | --- |
+| `cod` | `confirmed` | `pending` |
+| `wallet_mock` | `confirmed` | `paid` |
+| `upi`, `card_mock` (approved) | `confirmed` | `paid` |
+| `card_mock` (declined) | `cancelled` | `failed` |
+
+Every status change goes through `orders.set_status`, which writes
+`order_status_history`. A checkout that is retried with the same
+`Idempotency-Key` header returns the same order; the unique
+`(user_id, idempotency_key)` index makes that safe even for parallel requests.
+
+The client sends the total it showed the shopper (`expected_total`). If prices or
+the coupon changed, checkout stops with 409 and the new total.
+
+`coupons.used_count` counts orders that are not cancelled. Coupon usage rows stay
+after a cancellation, so per-user limits ignore cancelled orders.
+
+**Data-quality checks this design guarantees** (useful for the pipeline):
+
+- For every variant, `stock_quantity = SUM(inventory_logs.quantity_change)`.
+- For every order, `SUM(order_items.line_total) = subtotal - discount_amount`.
+- Every order has at least one `order_status_history` row, and the last row's
+  `to_status` equals `orders.status`.
 
 ## Search
 

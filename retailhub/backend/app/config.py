@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     meili_master_key: str = ""
     meili_index: str = "products"
     seed_dir: str = "/seed"
+    upi_delay_seconds: float = 2.0  # the mock UPI app "waits for approval"
 
     @property
     def database_url(self) -> URL:

@@ -10,6 +10,7 @@ os.environ.setdefault("JWT_SECRET", "test-only-secret-that-is-long-enough-123")
 os.environ["COOKIE_SECURE"] = "false"
 os.environ["DEV_MODE"] = "true"
 os.environ["MEILI_INDEX"] = "products_test"
+os.environ["UPI_DELAY_SECONDS"] = "0"
 
 import pytest
 from alembic import command

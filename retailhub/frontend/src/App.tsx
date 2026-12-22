@@ -6,6 +6,9 @@ import { refreshSession } from "@/api/client";
 import { Layout } from "@/components/layout/Layout";
 import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
 import Account from "@/pages/Account";
+import CartPage from "@/pages/Cart";
+import Checkout from "@/pages/Checkout";
+import OrderDetail from "@/pages/OrderDetail";
 import ForgotPassword from "@/pages/auth/ForgotPassword";
 import Login from "@/pages/auth/Login";
 import Register from "@/pages/auth/Register";
@@ -30,12 +33,15 @@ export function AppRoutes() {
         <Route path="category/:slug" element={<ProductList />} />
         <Route path="product/:slug" element={<ProductDetail />} />
         <Route path="search" element={<Search />} />
+        <Route path="cart" element={<CartPage />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
         <Route path="forgot-password" element={<ForgotPassword />} />
         <Route path="reset-password" element={<ResetPassword />} />
         <Route element={<ProtectedRoute />}>
           <Route path="account" element={<Account />} />
+          <Route path="checkout" element={<Checkout />} />
+          <Route path="orders/:orderNumber" element={<OrderDetail />} />
         </Route>
         <Route element={<ProtectedRoute roles={["admin"]} />}>
           <Route path="admin/*" element={<Placeholder title="Admin dashboard" />} />

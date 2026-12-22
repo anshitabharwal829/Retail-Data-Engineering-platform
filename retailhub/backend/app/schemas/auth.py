@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from app.schemas.common import UTCDateTime
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models import UserRole
@@ -45,7 +46,7 @@ class UserOut(BaseModel):
     last_name: str
     role: UserRole
     is_verified: bool
-    created_at: datetime
+    created_at: UTCDateTime
 
 
 class TokenResponse(BaseModel):

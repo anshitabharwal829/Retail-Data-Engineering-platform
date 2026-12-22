@@ -28,3 +28,8 @@ class TimestampMixin:
         server_default=text("CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)"),
         index=True,  # incremental extracts filter on this
     )
+
+
+def enum_values(enum_class) -> list[str]:
+    """Store enum values ("cod"), not member names ("COD")."""
+    return [member.value for member in enum_class]

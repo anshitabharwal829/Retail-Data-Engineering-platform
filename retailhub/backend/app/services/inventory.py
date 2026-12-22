@@ -3,6 +3,8 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import locked
+
 from app.models import ChangeType, InventoryLog, ProductVariant, ReferenceType
 
 
@@ -25,7 +27,7 @@ async def adjust_stock(
 ) -> InventoryLog:
     """Caller commits. SELECT ... FOR UPDATE makes concurrent changes wait their turn."""
     variant = await session.scalar(
-        select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update()
+        locked(select(ProductVariant).where(ProductVariant.id == variant_id))
     )
     if variant is None:
         raise LookupError(f"variant {variant_id} not found")

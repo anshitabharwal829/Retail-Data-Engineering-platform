@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 
+import { useAddToCart } from "@/api/cart";
 import { useProduct, useRelated } from "@/api/catalog";
+import { errorMessage } from "@/api/client";
 import { Breadcrumbs } from "@/components/product/Breadcrumbs";
 import { ImageGallery } from "@/components/product/ImageGallery";
 import { PriceTag } from "@/components/product/PriceTag";
@@ -28,6 +30,21 @@ function ProductView({ product }: { product: Product }) {
   const [selection, setSelection] = useState<Selection>(() => initialSelection(product.variants));
   const variant = findVariant(product.variants, selection) ?? product.variants[0];
   const related = useRelated(product.slug);
+  const navigate = useNavigate();
+  const addToCart = useAddToCart();
+  const [quantity, setQuantity] = useState(1);
+  const [added, setAdded] = useState(false);
+  const sellable = variant !== undefined && variant.stock_status !== "out_of_stock";
+  const most = variant?.stock_left ?? 10; // stock_left is only sent when stock is low
+
+  function add(thenCheckout: boolean) {
+    if (!variant) return;
+    setAdded(false);
+    addToCart.mutate(
+      { variant_id: variant.id, quantity: Math.min(quantity, most) },
+      { onSuccess: () => (thenCheckout ? navigate("/checkout") : setAdded(true)) },
+    );
+  }
   const hasOptions = product.variants.some((v) => Object.keys(v.attributes).length > 0);
   const discount = variant
     ? Math.round((1 - Number(variant.price) / Number(variant.regular_price)) * 100)
@@ -72,11 +89,36 @@ function ProductView({ product }: { product: Product }) {
             <StockBadge status="out_of_stock" />
           )}
 
-          <div className="flex flex-wrap gap-3">
-            <Button disabled aria-describedby="cart-note">Add to cart</Button>
-            <Button variant="outline" disabled aria-describedby="cart-note">Buy now</Button>
+          <div className="flex flex-wrap items-center gap-3">
+            {sellable && (
+              <label className="flex items-center gap-2 text-sm">
+                Qty
+                <select
+                  value={Math.min(quantity, most)}
+                  onChange={(e) => setQuantity(Number(e.target.value))}
+                  className="h-10 rounded-md border border-border bg-white px-2"
+                >
+                  {Array.from({ length: Math.min(10, most) }, (_, i) => i + 1).map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <Button onClick={() => add(false)} disabled={!sellable || addToCart.isPending}>
+              {addToCart.isPending ? "Adding…" : "Add to cart"}
+            </Button>
+            <Button variant="outline" onClick={() => add(true)} disabled={!sellable || addToCart.isPending}>
+              Buy now
+            </Button>
           </div>
-          <p id="cart-note" className="text-xs text-muted-foreground">The cart arrives in the next phase.</p>
+          <div aria-live="polite">
+            {added && (
+              <p className="text-sm text-green-700">
+                Added to your cart. <Link to="/cart" className="font-medium underline">View cart</Link>
+              </p>
+            )}
+            {addToCart.isError && <p role="alert" className="text-sm text-danger">{errorMessage(addToCart.error)}</p>}
+          </div>
 
           <section>
             <h2 className="mb-2 text-lg font-semibold">About this product</h2>

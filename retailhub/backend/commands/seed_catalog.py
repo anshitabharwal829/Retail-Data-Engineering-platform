@@ -1,4 +1,4 @@
-"""Load seed/categories.json and seed/products.csv:  python -m commands.seed_catalog
+"""Load the seed files (categories, products, coupons) and dev data:  python -m commands.seed_catalog
 
 Safe to run again: rows that already exist (same slug or SKU) are left as they are.
 Starting stock goes through adjust_stock, so it appears in inventory_logs.
@@ -19,11 +19,14 @@ from app.database import SessionLocal, engine
 from app.models import (
     Category,
     ChangeType,
+    Coupon,
+    DiscountType,
     Product,
     ProductImage,
     ProductVariant,
     ReferenceType,
     User,
+    Wallet,
 )
 from app.services import search
 from app.services.inventory import adjust_stock
@@ -127,14 +130,49 @@ async def seed_products(session, path: Path, categories: dict[str, Category]) ->
     return created
 
 
+async def seed_coupons(session, path: Path, categories: dict[str, Category]) -> int:
+    known = set(await session.scalars(select(Coupon.code)))
+    created = 0
+    for item in json.loads(path.read_text()):
+        if item["code"] in known:
+            continue
+        slugs = item.get("applicable_category_slugs")
+        session.add(
+            Coupon(
+                code=item["code"].upper(),
+                description=item.get("description"),
+                discount_type=DiscountType(item["discount_type"]),
+                discount_value=Decimal(item["discount_value"]),
+                min_order_amount=optional_decimal(item.get("min_order_amount", "")),
+                max_discount_amount=optional_decimal(item.get("max_discount_amount", "")),
+                usage_limit=item.get("usage_limit"),
+                per_user_limit=item.get("per_user_limit"),
+                valid_from=optional_datetime(item.get("valid_from", "")),
+                valid_until=optional_datetime(item.get("valid_until", "")),
+                applicable_categories=[categories[slug].id for slug in slugs] if slugs else None,
+            )
+        )
+        created += 1
+    return created
+
+
+async def seed_wallets(session) -> None:
+    """The dev customer starts with ₹5,000 of mock wallet money."""
+    user_id = await session.scalar(select(User.id).where(User.email == "customer@example.com"))
+    if user_id and await session.get(Wallet, user_id) is None:
+        session.add(Wallet(user_id=user_id, balance=Decimal("5000.00")))
+
+
 async def seed_catalog() -> None:
     await seed_users()
     seed_dir = Path(settings.seed_dir)
     async with SessionLocal() as session:
         categories = await seed_categories(session, seed_dir / "categories.json")
         created = await seed_products(session, seed_dir / "products.csv", categories)
+        coupons = await seed_coupons(session, seed_dir / "coupons.json", categories)
+        await seed_wallets(session)
         await session.commit()
-        print(f"{len(categories)} categories, {created} new products")
+        print(f"{len(categories)} categories, {created} new products, {coupons} new coupons")
         print(f"search index: {await search.reindex(session)} products")
 
 
