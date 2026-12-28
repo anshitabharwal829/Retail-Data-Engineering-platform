@@ -4,7 +4,7 @@
     docker compose run --rm pipeline python -m pipeline.ingestion.api_extractor --base-url http://backend:8000
 
 Pages through GET /api/v1/products (cursor pagination, up to 60 per page) and lands the items,
-as the API returned them, in landing/products_api/ingest_date=…/batch_id=…/products.json.
+as the API returned them, in lake/raw/products_api/ingest_date=…/batch_id=…/products.json.
 
 Compared with the database extract of products, the API is what a shopper sees: only active
 products, today's price after any sale (as a string), a rating, and no stock count or
@@ -23,8 +23,9 @@ from typing import Any
 import httpx
 
 from pipeline.common.config import load_settings
+from pipeline.common.lake import ensure_lake
 from pipeline.common.landing import batch_dir, iso, sha256, utc_now, write_manifest
-from pipeline.common.logging_utils import JobLogger
+from pipeline.common.logging_utils import JobLogger, record_run
 from pipeline.common.report import duration, summary_table
 from pipeline.common.retry import call_with_retry
 
@@ -85,22 +86,28 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_settings()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base-url", default=settings.api_base_url)
-    parser.add_argument("--output-dir", type=Path, default=settings.landing_dir)
+    parser.add_argument("--output-dir", type=Path, default=settings.raw_dir)
     args = parser.parse_args(argv)
 
-    log = JobLogger(JOB)
+    if args.output_dir == settings.raw_dir:
+        ensure_lake(settings.data_dir)
+    log = JobLogger(JOB, log_dir=settings.logs_dir)
     started = time.monotonic()
     try:
         with httpx.Client(base_url=args.base_url, timeout=httpx.Timeout(10.0)) as client:
             target, rows, pages = extract(client, args.output_dir, log)
     except Exception as error:
         log.error(f"API extraction failed: {error.__class__.__name__}: {error}", dataset=DATASET, exc_info=True)
+        record_run(settings.logs_dir, log, "FAILED", error=str(error))
+        log.close()
         return 1
     seconds = time.monotonic() - started
     log.info(f"Landed {rows:,} products from {pages} pages", dataset=DATASET, rows=rows, pages=pages,
              path=str(target), duration_seconds=round(seconds, 2))
     print(summary_table("API Extraction Summary", ["Dataset", "Rows", "Pages", "Output path", "Duration"],
                         [[DATASET, f"{rows:,}", str(pages), str(target.relative_to(args.output_dir)), duration(seconds)]], right=(1, 2, 4)))
+    record_run(settings.logs_dir, log, "OK", base_url=args.base_url, rows=rows, pages=pages, path=str(target))
+    log.close()
     return 0
 
 

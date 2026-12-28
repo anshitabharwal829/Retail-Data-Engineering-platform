@@ -13,8 +13,10 @@ from sqlalchemy.engine import URL
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
-    source_dir: Path  # the exported files (phase B1)
-    landing_dir: Path  # raw copies, the entry to the Bronze layer
+    source_dir: Path  # the exported files (phase B1): the source system's output
+    lake_dir: Path  # the data lake: raw/, processed/, analytics/, rejected/
+    raw_dir: Path  # Bronze: where extractors land data, unchanged
+    logs_dir: Path  # JSON log files and the run audit trail
     watermark_file: Path  # where incremental extracts stopped, per dataset
     mysql_host: str
     mysql_port: int
@@ -42,10 +44,13 @@ class Settings:
 def load_settings() -> Settings:
     """Read the environment now (not at import), so tests can change it."""
     data_dir = Path(os.environ.get("DATA_DIR", "data"))
+    lake_dir = data_dir / "lake"  # the catalog's locations are relative to DATA_DIR
     return Settings(
         data_dir=data_dir,
         source_dir=Path(os.environ.get("SOURCE_DIR", data_dir / "exports")),
-        landing_dir=Path(os.environ.get("LANDING_DIR", data_dir / "landing")),
+        lake_dir=lake_dir,
+        raw_dir=Path(os.environ.get("RAW_DIR", lake_dir / "raw")),
+        logs_dir=Path(os.environ.get("LOGS_DIR", data_dir / "logs")),
         watermark_file=Path(os.environ.get("WATERMARK_FILE", data_dir / "watermarks.json")),
         mysql_host=os.environ.get("MYSQL_HOST", "127.0.0.1"),
         mysql_port=int(os.environ.get("MYSQL_PORT", "3307")),

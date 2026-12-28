@@ -1,4 +1,4 @@
-"""Extract the six datasets straight from MySQL into the landing zone (phase B2).
+"""Extract the six datasets straight from MySQL into the lake's raw layer (phases B2, B3).
 
     docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor                 # full load
     docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --incremental   # only changes
@@ -30,8 +30,9 @@ from typing import Any
 from sqlalchemy import Engine, create_engine, event, text
 
 from pipeline.common.config import Settings, load_settings
+from pipeline.common.lake import ensure_lake
 from pipeline.common.landing import batch_dir, iso, sha256, utc_now, write_json_atomic, write_manifest
-from pipeline.common.logging_utils import JobLogger
+from pipeline.common.logging_utils import JobLogger, record_run
 from pipeline.common.report import duration, summary_table
 from pipeline.common.retry import call_with_retry
 from scripts.export_data import COLUMNS, ORDER_BY  # the backend's export definitions
@@ -251,13 +252,15 @@ def render(results: list[Result], output_dir: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     settings = load_settings()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--output-dir", type=Path, default=settings.landing_dir)
+    parser.add_argument("--output-dir", type=Path, default=settings.raw_dir)
     parser.add_argument("--watermark-file", type=Path, default=settings.watermark_file)
     parser.add_argument("--dataset", choices=[*NAMES, "all"], default="all")
     parser.add_argument("--incremental", action="store_true", help="only rows changed since the last run")
     args = parser.parse_args(argv)
 
-    log = JobLogger(JOB)
+    if args.output_dir == settings.raw_dir:
+        ensure_lake(settings.data_dir)
+    log = JobLogger(JOB, log_dir=settings.logs_dir)
     engine = make_engine(settings)
     try:
         names = NAMES if args.dataset == "all" else [args.dataset]
@@ -266,7 +269,13 @@ def main(argv: list[str] | None = None) -> int:
         engine.dispose()
     print(render(results, args.output_dir))
     failed = [r.dataset for r in results if r.status == "ERROR"]
-    log.info("MySQL extraction finished", failed=failed, rows=sum(r.rows for r in results))
+    rows = sum(r.rows for r in results)
+    log.info("MySQL extraction finished", failed=failed, rows=rows)
+    record_run(settings.logs_dir, log, "FAILED" if failed else "OK", mode="incremental" if args.incremental else "full",
+               output_dir=str(args.output_dir), rows=rows,
+               datasets={r.dataset: {"rows": r.rows, "status": r.status, "mode": r.mode, "watermark_from": r.watermark_from,
+                                     "watermark_to": r.watermark_to, "path": str(r.path) if r.path else None} for r in results})
+    log.close()
     return 1 if failed else 0
 
 

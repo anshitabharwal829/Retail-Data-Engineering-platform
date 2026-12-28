@@ -5,13 +5,19 @@ from pathlib import Path
 
 import pytest
 
+from pipeline.catalog import load_catalog
 from pipeline.common.logging_utils import JobLogger
-from pipeline.common.schemas import DATASETS
 from pipeline.ingestion import file_ingestion
 from pipeline.ingestion.file_ingestion import ingest
 
 TS = "2026-10-01T10:00:00.000000Z"
-INVENTORY_HEADER = list(DATASETS["inventory"].columns)
+
+
+def columns(name: str) -> list[str]:
+    return load_catalog().dataset(name).column_names
+
+
+INVENTORY_HEADER = columns("inventory")
 
 
 def write_csv(path: Path, columns: list[str], rows: list[dict]) -> None:
@@ -43,7 +49,7 @@ def src(tmp_path):
 
 
 def test_csv_lands_unchanged_with_a_manifest(src, tmp_path, log):
-    write_csv(src / "customers.csv", list(DATASETS["customers"].columns), [customer(i) for i in range(1, 6)])
+    write_csv(src / "customers.csv", columns("customers"), [customer(i) for i in range(1, 6)])
     [result] = ingest(src, tmp_path / "landing", ["customers"], log)
 
     assert (result.status, result.rows, result.columns) == ("OK", 5, 11)
@@ -52,7 +58,8 @@ def test_csv_lands_unchanged_with_a_manifest(src, tmp_path, log):
     assert parts[0] == "customers" and parts[1].startswith("ingest_date=") and parts[2].startswith("batch_id=")
     info = manifest(result)
     assert info["rows"] == 5 and info["status"] == "OK" and len(info["sha256"]) == 64
-    assert info["types"]["customer_id"] == {"expected": "integer", "inferred": "integer", "values": 5, "nulls": 0, "type_mismatches": 0}
+    assert info["types"]["customer_id"] == {"expected": "integer", "inferred": "integer", "values": 5, "nulls": 0, "type_mismatches": 0,
+                                            "null_violations": 0, "not_allowed": 0}
     assert info["types"]["updated_at"]["inferred"] == "timestamp"
 
 
@@ -63,7 +70,7 @@ def test_json_array(src, tmp_path, log):
     assert result.rows == 3
     assert result.types["price"]["inferred"] == "decimal"
     assert result.types["active"]["inferred"] == "boolean"
-    assert any("records have no category_id field" in f for f in result.findings)  # fixture has only some fields
+    assert any(f.startswith("missing fields: ") and "category_id" in f for f in result.findings)  # the fixture has only some fields
 
 
 def test_jsonl_events(src, tmp_path, log):
@@ -78,14 +85,14 @@ def test_jsonl_events(src, tmp_path, log):
 
 def test_dirty_rows_land_exactly_as_they_are(src, tmp_path, log):
     # customers: one mojibake city and one city in raw Latin-1 bytes (not UTF-8)
-    write_csv(src / "customers.csv", list(DATASETS["customers"].columns), [customer(1), customer(2, "PunÃ©"), customer(3, "SENTINEL")])
+    write_csv(src / "customers.csv", columns("customers"), [customer(1), customer(2, "PunÃ©"), customer(3, "SENTINEL")])
     raw = (src / "customers.csv").read_bytes().replace(b"SENTINEL", "Puné".encode("latin-1"))
     (src / "customers.csv").write_bytes(raw)
     # orders: a duplicate line, a 1970 timestamp, an empty status, a missing amount
-    order = {c: "" for c in DATASETS["orders"].columns} | {"order_id": 1, "line_no": 1, "customer_id": 1, "product_id": 1,
+    order = {c: "" for c in columns("orders")} | {"order_id": 1, "line_no": 1, "customer_id": 1, "product_id": 1,
                                                           "quantity": 2, "line_total": "10.00", "order_status": "PLACED",
                                                           "order_timestamp": TS, "updated_at": TS}
-    write_csv(src / "orders.csv", list(DATASETS["orders"].columns), [
+    write_csv(src / "orders.csv", columns("orders"), [
         order, order, order | {"line_no": 2, "order_timestamp": "1970-01-01T00:00:00.000000Z"},
         order | {"line_no": 3, "order_status": "", "line_total": ""}])
     # events: an unexpected field, and a last line cut off half-way
@@ -101,7 +108,7 @@ def test_dirty_rows_land_exactly_as_they_are(src, tmp_path, log):
     assert results["orders"].rows == 4 and results["orders"].status == "OK"  # row-level problems are for cleaning (B5)
     events = results["events"]
     assert events.rows == 1 and events.status == "WARN"
-    assert "unexpected fields: received_at" in events.findings
+    assert not any("received_at" in f for f in events.findings)  # an optional column in the catalog
     assert any(f.startswith("1 lines are not a JSON object") for f in events.findings)
     assert "the last line has no newline: the file may have been cut off" in events.findings
 
@@ -129,13 +136,13 @@ def test_missing_and_extra_columns_are_reported(src, tmp_path, log):
 
 
 def test_type_mismatch_is_a_warning(src, tmp_path, log):
-    write_csv(src / "customers.csv", list(DATASETS["customers"].columns), [customer(1), customer(2) | {"created_at": "22/12/2026"}])
+    write_csv(src / "customers.csv", columns("customers"), [customer(1), customer(2) | {"created_at": "22/12/2026"}])
     [result] = ingest(src, tmp_path / "landing", ["customers"], log)
     assert "created_at: 1 values are not timestamp (the data looks like string)" in result.findings
 
 
 def test_a_missing_file_fails_only_that_dataset(src, tmp_path, capsys):
-    write_csv(src / "customers.csv", list(DATASETS["customers"].columns), [customer(1)])
+    write_csv(src / "customers.csv", columns("customers"), [customer(1)])
     code = file_ingestion.main(["--source-dir", str(src), "--output-dir", str(tmp_path / "landing")])
     out = capsys.readouterr().out
     assert code == 1
@@ -146,7 +153,7 @@ def test_a_missing_file_fails_only_that_dataset(src, tmp_path, capsys):
 
 def test_log_lines_are_json(src, tmp_path):
     stream = io.StringIO()
-    write_csv(src / "customers.csv", list(DATASETS["customers"].columns), [customer(1)])
+    write_csv(src / "customers.csv", columns("customers"), [customer(1)])
     log = JobLogger("file_ingestion", stream=stream)
     ingest(src, tmp_path / "landing", ["customers"], log)
     entries = [json.loads(line) for line in stream.getvalue().splitlines()]
@@ -165,4 +172,4 @@ def test_the_real_dirty_files_ingest(tmp_path, log):
     results = ingest(DIRTY, tmp_path / "landing", names, log)
     assert [r.status for r in results if r.status == "ERROR"] == []
     for result in results:
-        assert landed(result).read_bytes() == (DIRTY / DATASETS[result.dataset].filename).read_bytes()
+        assert landed(result).read_bytes() == (DIRTY / load_catalog().dataset(result.dataset).file).read_bytes()
