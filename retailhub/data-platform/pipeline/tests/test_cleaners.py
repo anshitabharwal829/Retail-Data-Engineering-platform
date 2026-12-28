@@ -71,20 +71,24 @@ def test_customers(spark: SparkSession, tmp_path: Path) -> None:
     rows = [customer(1, city="bombay"), customer(None), customer("C-3"), customer(4, city="PunÃ©"), customer(5, city="LATIN1"),
             customer(6, created_at="1970-01-01T00:00:00.000000Z"), customer(7, email="real.person@gmail.com"),
             customer(8, role="admin"), customer(9, email=None), customer(10, city="  new delhi "),
-            customer(10, city="DELHI", updated_at=T3)]
+            customer(10, city="DELHI", updated_at=T3), customer(12, city="Pun\ufffd", customer_name="Zoë Café")]
     text = csv_text(COLUMNS["customers"], rows).encode("utf-8").replace(b"LATIN1", "Puné".encode("latin-1"))
     land(tmp_path / "raw", "customers", "customers.csv", text)
     result, valid, rejected = run(spark, CustomersCleaner, tmp_path)
 
-    assert {r["customer_id"]: r["city"] for r in valid} == {"1": "Mumbai", "10": "Delhi"}  # R10; R08 kept the later row 10
+    by_id = {r["customer_id"]: r for r in valid}
+    # R10, ENC01 repaired (mojibake and raw Latin-1 bytes), R08 kept the later row 10
+    assert {k: (r["city"], r["encoding_repaired"]) for k, r in by_id.items()} == {
+        "1": ("Mumbai", "false"), "4": ("Puné", "true"), "5": ("Puné", "true"), "10": ("Delhi", "false")}
     assert {row: r["rule_id"] for row, r in rejected.items()} == {
-        1: "R01", 2: "SCH01", 3: "ENC01", 4: "ENC01", 5: "R07", 6: "R11", 7: "SCH03", 8: "SCH02"}
+        1: "R01", 2: "SCH01", 5: "R07", 6: "R11", 7: "SCH03", 8: "SCH02", 11: "ENC01"}
     assert rejected[1]["reject_reason"] == "Missing customer_id"
     assert rejected[2]["reject_reason"] == "customer_id is not an integer: 'C-3'"
-    assert rejected[3]["reject_code"] == "ENCODING" and rejected[4]["city"] == "Pun\ufffd"  # Latin-1 bytes show as U+FFFD
+    assert rejected[11]["reject_reason"].startswith("Encoding damage in city that cannot be repaired")  # a real U+FFFD
+    assert rejected[11]["customer_name"] == "Zoë Café"  # real UTF-8 survives the byte-safe read
     assert rejected[1]["source_file"].endswith("customers.csv") and rejected[1]["run_id"] == "run-1" and rejected[1]["rejected_at"]
     assert result.reconciliation is not None and result.reconciliation.as_dict() == {
-        "dataset": "customers", "input_rows": 11, "valid_rows": 2, "rejected_rows": 8, "duplicates_removed": 1, "balanced": True}
+        "dataset": "customers", "input_rows": 12, "valid_rows": 4, "rejected_rows": 7, "duplicates_removed": 1, "balanced": True}
     assert valid[0]["is_active"] == "true" and valid[0]["updated_at"] == T2 and valid[0]["run_id"] == "run-1"
 
 
@@ -93,8 +97,9 @@ def test_products(spark: SparkSession, tmp_path: Path) -> None:
              product(5, price="free"), product(1, updated_at=T3, price=90.0)]
     land(tmp_path / "raw", "products", "products.json", json.dumps(items))
     result, valid, rejected = run(spark, ProductsCleaner, tmp_path)
-    assert [(r["product_id"], r["price"]) for r in valid] == [(1, 90.0)]
-    assert {row: r["rule_id"] for row, r in rejected.items()} == {1: "R04", 2: "ENC01", 3: "R12", 4: "SCH01"}
+    assert [(r["product_id"], r["price"], r["product_name"], r["encoding_repaired"]) for r in valid] == [
+        (1, 90.0, "Product 1", False), (3, 100.0, "Yöga Mat", True)]  # ENC01 repaired
+    assert {row: r["rule_id"] for row, r in rejected.items()} == {1: "R04", 3: "R12", 4: "SCH01"}
     assert valid[0]["sale_end"] == "2027-03-01T00:00:00.000000Z"  # a sale may end in the future: not R07
 
 

@@ -114,7 +114,8 @@ class BaseCleaner:
     dataset: ClassVar[str]
     key_columns: ClassVar[tuple[str, ...]] = ()  # R01: must not be null
     timestamp_columns: ClassVar[tuple[str, ...]] = ("updated_at",)  # R07
-    encoding_columns: ClassVar[tuple[str, ...]] = ()  # ENC01
+    encoding_columns: ClassVar[tuple[str, ...]] = ()  # ENC01: repaired and flagged; rejected only if the repair fails
+    byte_safe: ClassVar[bool] = False  # read CSV byte for byte (Latin-1), so bytes that are not UTF-8 can be recovered
     city_columns: ClassVar[tuple[str, ...]] = ()  # R10, fixed in place
     references: ClassVar[dict[str, tuple[str, str]]] = {}  # R02: column -> (dataset, column) it must exist in
     recoverable: ClassVar[tuple[str, ...]] = ()  # NOT NULL columns a rule may fill in (R09), so SCH02 skips them
@@ -171,7 +172,8 @@ class BaseCleaner:
                 header = next(csv.reader(handle), [])
             schema = StructType([StructField(name, StringType()) for name in header] + [StructField(CORRUPT, StringType())])
             raw = (spark.read.schema(schema).option("header", True).option("multiLine", True).option("escape", '"')
-                   .option("encoding", "UTF-8").option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", CORRUPT)
+                   .option("encoding", "ISO-8859-1" if self.byte_safe else "UTF-8")
+                   .option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", CORRUPT)
                    .csv(str(f.path)))
         else:
             header = f.entry.column_names
@@ -192,7 +194,34 @@ class BaseCleaner:
         aligned = [F.col(c) if c in header else F.lit(defaults.get(c)).cast("string").alias(c) for c in self.columns]
         relative = str(f.path.relative_to(input_dir)) if f.path.is_relative_to(input_dir) else str(f.path)
         numbered = self.number_rows(raw.select(*aligned, F.col(CORRUPT)))
+        numbered = self.decode_text(numbered)
         return numbered.withColumn("_source_file", F.lit(relative)).withColumn("_rank", F.lit(f.rank))
+
+    def decode_text(self, df: DataFrame) -> DataFrame:
+        """Byte-safe reads hold each byte as one Latin-1 character. Turn every value back into text:
+        as UTF-8 where its bytes are UTF-8 (nearly always), else as Latin-1, the bytes a legacy
+        system wrote (`Pun\\xe9` -> `Puné`), flagged in _latin1_<column> so the row is marked repaired."""
+        flags = []
+        for name in self.columns:
+            if self.byte_safe:
+                as_utf8 = F.decode(F.encode(F.col(name), "ISO-8859-1"), "UTF-8")
+                # U+FFFD after decoding means the bytes were not UTF-8, unless the source really held U+FFFD (bytes EF BF BD)
+                latin1 = F.coalesce(as_utf8.contains(rules.REPLACEMENT) & ~F.col(name).contains("\u00ef\u00bf\u00bd"), F.lit(False))
+                df = df.withColumn(f"_latin1_{name}", latin1).withColumn(name, F.when(latin1, F.col(name)).otherwise(as_utf8))
+            else:
+                df = df.withColumn(f"_latin1_{name}", F.lit(False))
+            flags.append(f"_latin1_{name}")
+        return df.withColumn("_latin1", F.greatest(*[F.col(f) for f in flags]) if len(flags) > 1 else F.col(flags[0])).drop(*flags)
+
+    def repaired(self, name: str) -> Column:
+        """ENC01 repair: mojibake (UTF-8 bytes read as Windows-1252, `PunÃ©`) encoded back to those
+        bytes and read as UTF-8 (`Puné`). Exact, because every such character exists in Windows-1252."""
+        value = F.col(name)
+        return F.when(rules.repairable_mojibake_col(value), F.decode(F.encode(value, "windows-1252"), "UTF-8")).otherwise(value)
+
+    def encoding_was_repaired(self) -> Column:
+        damaged = [rules.repairable_mojibake_col(F.col(c)) for c in self.encoding_columns]
+        return F.col("_latin1") | (F.greatest(*damaged) if len(damaged) > 1 else damaged[0])
 
     @staticmethod
     def number_rows(df: DataFrame) -> DataFrame:
@@ -249,7 +278,9 @@ class BaseCleaner:
         return Rule("SCH01", "BAD_TYPE", reason.isNotNull(), reason)
 
     def encoding(self) -> Rule:
-        reason = F.coalesce(*[F.when(rules.mojibake_col(F.col(c)), F.concat(F.lit(f"Encoding damage in {c}: '"), F.col(c), F.lit("'")))
+        """ENC01 rejects only what the repair cannot fix, such as text that really holds U+FFFD."""
+        reason = F.coalesce(*[F.when(rules.mojibake_col(self.repaired(c)),
+                                     F.concat(F.lit(f"Encoding damage in {c} that cannot be repaired: '"), F.col(c), F.lit("'")))
                               for c in self.encoding_columns])
         return Rule("ENC01", "ENCODING", reason.isNotNull(), reason)
 
@@ -341,13 +372,15 @@ class BaseCleaner:
         return df.withColumn("_reject", verdict)
 
     def valid_columns(self) -> list[Column]:
-        """The processed row: the catalog's columns in its types, with R10 applied. Jobs add their fixes."""
+        """The processed row: the catalog's columns in its types, with ENC01 repairs and R10 applied. Jobs add their fixes."""
         out = []
         for name in self.columns:
-            value = self.typed(name)
+            value = self.repaired(name) if name in self.encoding_columns else self.typed(name)
             if name in self.city_columns:
                 value = rules.standardize_city_col(value)
             out.append(value.alias(name))
+        if self.encoding_columns:
+            out.append(self.encoding_was_repaired().alias("encoding_repaired"))
         return out
 
     def clean(self, classified: DataFrame, run_id: str) -> tuple[DataFrame, DataFrame]:

@@ -95,7 +95,14 @@ def detect_mojibake(text: str | None) -> bool:
 
 
 def mojibake_col(column: Column) -> Column:
+    """Any encoding damage, repairable or not."""
     return F.coalesce(column.rlike(MOJIBAKE_PATTERN), F.lit(False))
+
+
+def repairable_mojibake_col(column: Column) -> Column:
+    """UTF-8 read as Windows-1252 ("PunÃ©"): encoding it back gives the original bytes. U+FFFD is not:
+    the bytes it replaced are gone."""
+    return F.coalesce(column.rlike(_MOJIBAKE.pattern), F.lit(False))
 
 
 # --- R04 and R09: amounts ------------------------------------------------------------------------

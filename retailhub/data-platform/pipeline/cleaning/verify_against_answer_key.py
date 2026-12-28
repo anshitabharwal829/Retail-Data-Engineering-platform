@@ -7,6 +7,7 @@ The answer key lists every defect scripts.generate_dirty_data put in the files, 
 on. For each one this checks the cleaning did what the key expects:
 
     rejected        the row is in rejected/ (found by source_file + source_row) with the right rule_id
+    repaired        the row is in processed/ with encoding_repaired = true and the text the source meant (ENC01)
     recalculated    the order line is in processed/ with amount_recalculated = true and its original amount
     deduplicated    the business key is in processed/ once, and it is the later copy
     kept            a late event is in processed/, with its received_at
@@ -26,7 +27,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from pipeline.common.cleaning_rules import standardize_city
 from pipeline.common.lake import latest_batch
+from scripts.generate_dirty_data import accented
 
 DATASET_OF = {"customers.csv": "customers", "products.json": "products", "orders.csv": "orders", "payments.csv": "payments",
               "inventory.csv": "inventory", "inventory_legacy.csv": "inventory", "events.jsonl": "events"}
@@ -120,12 +123,20 @@ def verify(answer_key: dict[str, Any], processed_dir: Path, reject_dir: Path) ->
         file, row, noise = item["file"], item["row_index"], item["noise_type"]
         dataset = DATASET_OF[file]
         where = f"{file} row {row} {item.get('business_key')}"
-        rule = {"encoding": "ENC01", "invalid_status": STATUS_RULE.get(file), "bad_timestamp": "R07", "orphan_id": "R02"}.get(noise)
+        rule = {"invalid_status": STATUS_RULE.get(file), "bad_timestamp": "R07", "orphan_id": "R02"}.get(noise)
         if noise == "null_or_zero_amount" and (file == "payments.csv" or "also_blanked" in item):
             rule = "R09"
         if rule:
             expected_rejects.add((file, row))
             expect(f"rejected {rule} ({noise})", rejected.get((file, row)) == rule, where)
+        elif noise == "encoding":
+            # The generator put an accent in ("Pune" -> "Puné") and then damaged the bytes: the repair must give "Puné" back
+            column, meant = item["column"], accented(item["original_value"])
+            if column == "city":
+                meant = standardize_city(meant) or ""
+            copies = processed[dataset].get(tuple(str(item["business_key"][k]) for k in KEYS[dataset]), [])
+            ok = len(copies) == 1 and str(copies[0].get("encoding_repaired")).lower() == "true" and copies[0].get(column) == meant
+            expect("repaired ENC01 (encoding)", ok, where)
         elif noise == "null_or_zero_amount":
             key = (str(item["business_key"]["order_id"]), str(item["business_key"]["line_no"]))
             [kept] = processed["orders"].get(key, [{}])[:1] or [{}]
