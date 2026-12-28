@@ -2,7 +2,7 @@ import csv
 import json
 
 from app.database import SessionLocal
-from scripts.export_data import DATASETS, event_type, export, page_url
+from scripts.export_data import DATASETS, event_type, export, mask_email, page_url
 from scripts.verify_exports import verify
 from tests.conftest import run
 from tests.test_checkout import sign_up
@@ -74,3 +74,25 @@ def test_event_types_and_urls():
     assert page_url("search", "red shoes") == "/search?q=red%20shoes"
     assert page_url("other", "account/orders") == "/account/orders"
     assert page_url("other", None) is None
+
+
+def test_real_email_domains_become_example_com():
+    assert mask_email("isaac_bakshi@yahoo.com") == "isaac_bakshi@example.com"
+    assert mask_email("Priya.Rao@GMAIL.com") == "Priya.Rao@example.com"
+    assert mask_email("testuser@mailinator.com") == "testuser@example.com"
+    for kept in ("isaac_bakshi@yaho.com", "a@gmai.com", "b@yahoo.co", "c@hotmail.co", "d@example.com"):
+        assert mask_email(kept) == kept  # deliberate typos stay for the pipeline to find
+
+
+def test_verify_counts_real_domains(tmp_path):
+    from tests.test_dirty_data import CUSTOMERS, TS, write_csv
+
+    write_csv(tmp_path / "customers.csv", CUSTOMERS, [{"customer_id": 1, "email": "x@gmail.com", "created_at": TS, "updated_at": TS}])
+    (tmp_path / "products.json").write_text("[]")
+    for name, header in (("orders.csv", "order_id,line_no,customer_id,product_id"), ("payments.csv", "payment_id,order_id"),
+                         ("inventory.csv", "product_id")):
+        (tmp_path / name).write_text(header + "\n")
+    (tmp_path / "events.jsonl").write_text("")
+    report, ok = verify(tmp_path)
+    assert not ok
+    assert "Real email domains (R11)       : 1 ✗" in report

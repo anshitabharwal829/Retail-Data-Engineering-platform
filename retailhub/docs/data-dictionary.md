@@ -42,7 +42,7 @@ Only accounts with `role = 'customer'` (staff accounts are left out). **No passw
 | --- | --- | --- | --- |
 | `customer_id` | integer | no | **PK**. `users.id` |
 | `customer_name` | string | no | First and last name |
-| `email` | string | no | Unique in the source |
+| `email` | string | no | Unique in the source. Real provider domains rewritten to `example.com` (R11); typo domains kept |
 | `phone` | string | yes | As typed: format varies (simulator noise) |
 | `city` | string | yes | From the customer's main address: the default active one, else the newest. Mixed case in the source (R10). Empty if they never saved an address |
 | `state` | string | yes | Same address |
@@ -200,14 +200,14 @@ that there is one payment per order.
 | **R08** | Duplicates are found by business key; of rows that share a key, keep the one with the latest `updated_at` | Drop the others (count them) |
 | **R09** | A missing or zero `line_total` is recalculated as `quantity × (unit_price − discount_per_unit)` when those are present (set `amount_recalculated = true`); otherwise the row is rejected. A missing payment `amount` is rejected | Reject: `MISSING_AMOUNT` |
 | **R10** | City values are standardised: trim, Title Case, and known aliases mapped (`delhi`, `DELHI`, `new delhi` → `Delhi`; `bangalore` → `Bengaluru`; `bombay` → `Mumbai`) | Fix in place |
-| **R11** | No real personal data in any file: synthetic people only, no password hashes | Stop the export |
+| **R11** | No real personal data in any file: synthetic people only, no password hashes, no real mail-provider domains | Export rewrites the domain; verify fails if one is left |
 
 Notes on the rules:
 
 - **R07, the time window.** The data starts in 2025 (the oldest sign-ups in the simulated history) and ends at the export time. Epoch zero (`1970-01-01`) and dates like 2099 are rejected.
 - **R08, events.** A duplicate event has the same `event_id`; its copy may differ by milliseconds. Keep one.
 - **R09, zero amounts.** No line in this shop costs ₹0 (the cheapest is ₹69.00), so a zero `line_total` is treated like a missing one.
-- **R11, open question:** the simulator gave its made-up shoppers email addresses at real free-mail domains (`gmail.com`, `yahoo.com`, …); only the 3 development and test customer accounts use `example.com`. The names are fake, but an address like `firstname_lastname@yahoo.com` could exist. The files stay on this machine and are git-ignored. Whether to rewrite the domains (for example to `example.com`, keeping the typo noise) is still to be decided.
+- **R11, email domains.** The simulator gave its made-up shoppers addresses at real mail providers (`gmail.com`, `yahoo.com`, …), and the database keeps them. The export rewrites every domain on the known-provider list (`REAL_EMAIL_DOMAINS` in `backend/scripts/verify_exports.py`) to `example.com` and keeps the part before the `@`: `isaac_bakshi@yahoo.com` → `isaac_bakshi@example.com`. The simulator's typo domains (`gmai.com`, `yahoo.co`, `outlok.com`, …) are not providers and stay, so the pipeline can still find them. A domain on neither list stays too, but the export prints a warning for a person to decide. `verify_exports` fails if a known provider is left.
 
 ## Dirty files: `data/dirty/`
 

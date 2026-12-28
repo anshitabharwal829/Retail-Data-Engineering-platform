@@ -9,7 +9,7 @@ your machine). Columns and rules: docs/data-dictionary.md.
 
 - Timestamps: ISO 8601 UTC with microseconds, e.g. 2026-12-22T10:17:06.971769Z.
 - Money: rupees as plain numbers (1299.00), no symbol.
-- No password hashes; only role = customer accounts.
+- No password hashes; only role = customer accounts; real mail domains become example.com (R11).
 - Statuses are translated into the pipeline's vocabulary (PLACED, SHIPPED, ...); the site's own
   value is kept next to it in source_status.
 """
@@ -30,7 +30,7 @@ from urllib.parse import quote
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from scripts.verify_exports import verify
+from scripts.verify_exports import REAL_EMAIL_DOMAINS, SAFE_EMAIL_DOMAINS, email_domain, verify
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 DEFAULT_OUTPUT = DATA_DIR / "exports"
@@ -137,12 +137,23 @@ ORDER BY event_timestamp, event_id
 # --- row shaping -------------------------------------------------------------------------------
 
 
+def mask_email(email: str) -> str:
+    """R11: isaac_bakshi@yahoo.com -> isaac_bakshi@example.com. Typo domains stay as they are."""
+    if email_domain(email) in REAL_EMAIL_DOMAINS:
+        return email.rsplit("@", 1)[0] + "@example.com"
+    return email
+
+
 def customer_row(r: Row) -> Row:
     name = " ".join(part for part in (r["first_name"], r["last_name"]) if part)
+    domain = email_domain(r["email"])
+    if domain not in REAL_EMAIL_DOMAINS and domain not in SAFE_EMAIL_DOMAINS:
+        # Neither a known provider nor a known typo: a person has to decide (R11)
+        print(f"WARNING: customer {r['customer_id']} has an email domain not on either R11 list: {domain}")
     return {
         "customer_id": r["customer_id"],
         "customer_name": name,
-        "email": r["email"],
+        "email": mask_email(r["email"]),
         "phone": r["phone"],
         "city": r["city"],
         "state": r["state"],

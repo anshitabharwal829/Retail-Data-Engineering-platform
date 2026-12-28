@@ -19,6 +19,25 @@ from typing import Any
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 
+# R11: real mail providers. Exports rewrite these to example.com; the simulator's typo domains
+# (gmai.com, yahoo.co, ...) are not real providers and stay, so the pipeline can find them.
+REAL_EMAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "rocketmail.com",
+    "outlook.com", "outlook.in", "hotmail.com", "live.com", "msn.com", "rediffmail.com", "protonmail.com",
+    "proton.me", "icloud.com", "me.com", "mac.com", "aol.com", "zoho.com", "gmx.com", "mail.com",
+    "yandex.com", "mailinator.com",
+})
+# Domains a person can keep: the reserved example domains and the simulator's deliberate typos
+SAFE_EMAIL_DOMAINS = frozenset({
+    "example.com", "example.org", "example.net",
+    "gmai.com", "gmial.com", "gmail.con", "gmaill.com", "yaho.com", "yahooo.com", "yahoo.co",
+    "rediffmai.com", "redifmail.com", "outlok.com", "outlook.cm", "hotmial.com", "hotmail.co",
+})
+
+
+def email_domain(email: str) -> str:
+    return email.rsplit("@", 1)[-1].strip().lower() if "@" in email else ""
+
 
 def read_csv(path: Path) -> Iterator[dict[str, str]]:
     # errors="replace": a dirty file may hold bytes that are not UTF-8; count them, don't crash
@@ -39,7 +58,9 @@ def as_id(value: Any) -> str | None:
 
 
 def verify(input_dir: Path) -> tuple[str, bool]:
-    customers = {as_id(r["customer_id"]) for r in read_csv(input_dir / "customers.csv")}
+    customer_rows = list(read_csv(input_dir / "customers.csv"))
+    customers = {as_id(r["customer_id"]) for r in customer_rows}
+    real_emails = sum(email_domain(r["email"]) in REAL_EMAIL_DOMAINS for r in customer_rows)
     with (input_dir / "products.json").open(encoding="utf-8", errors="replace") as handle:
         products = json.load(handle)
     product_ids = {as_id(p["product_id"]) for p in products}
@@ -84,6 +105,7 @@ def verify(input_dir: Path) -> tuple[str, bool]:
 
     # (label, problem count) -- each must be 0
     checks = [
+        ("Real email domains (R11)", real_emails),
         ("Orphan customer_ids (orders)", orphan_customers),
         ("Orphan product_ids (orders)", orphan_products),
         ("Orphan order_ids (payments)", orphan_orders),
