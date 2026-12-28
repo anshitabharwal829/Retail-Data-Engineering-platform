@@ -78,6 +78,19 @@ class FakeDatabase:
                 yield dict(row)
 
 
+@pytest.fixture(autouse=True)
+def scratch_data_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test away from the real data/ (its logs, lake and watermarks).
+
+    A job run through its CLI writes logs under DATA_DIR. In the container that is the mounted
+    ./data, which the test user may not be able to write to (on CI it belongs to another user).
+    A test that needs its own DATA_DIR still sets it with monkeypatch.setenv.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("data")))
+    for name in ("LOGS_DIR", "RAW_DIR", "SOURCE_DIR", "WATERMARK_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def fake_db() -> FakeDatabase:
     return FakeDatabase()
