@@ -209,12 +209,13 @@ that there is one payment per order.
 | **R11** | No real personal data in any file: synthetic people only, no password hashes, no real mail-provider domains | Export rewrites the domain; verify fails if one is left; cleaning rejects the row: `REAL_EMAIL_DOMAIN` |
 | **R12** | `stock_quantity` and `low_stock_threshold` are not negative | Reject: `NEGATIVE_STOCK` |
 | **R13** | `event_type` is one of the known types (the catalog's list) | Reject: `INVALID_EVENT_TYPE` |
+| **R14** | Revenue counts only order lines whose `order_status` is `PLACED`, `SHIPPED` or `DELIVERED`; `CANCELLED` and `RETURNED` lines are not revenue | Not a cleaning rule: no row is rejected. Applied when revenue is aggregated (B7), by `apply_revenue_filter()` in `data-platform/pipeline/common/revenue.py` |
 
 Checks that are not business rules, but keep a row from being read wrongly:
 
 | ID | Check | On failure |
 | --- | --- | --- |
-| **ENC01** | Text has no encoding damage: no mojibake (`PunÃ©`), no bytes that were not UTF-8 (they read as `�`) | Reject: `ENCODING` |
+| **ENC01** | Text has no encoding damage: no mojibake (`PunÃ©`), no bytes that were not UTF-8 | Repair in place and set `encoding_repaired = true`; reject (`ENCODING`) only what cannot be repaired, such as a `�` already in the source |
 | **SCH01** | Every value fits its catalog type (integer, decimal, ISO 8601 timestamp, boolean), and the record can be parsed at all | Reject: `BAD_TYPE` or `MALFORMED_RECORD` |
 | **SCH02** | A NOT NULL column (other than the keys, R01) has a value | Reject: `MISSING_VALUE` |
 | **SCH03** | Any other column with an allowed list in the catalog (`role`, `currency`, `payment_method`, `page_type`, `device_type`, …) holds an allowed value | Reject: `NOT_ALLOWED` |
@@ -233,6 +234,8 @@ Notes on the rules:
 - **R08, events.** A duplicate event has the same `event_id`; its copy may differ by milliseconds. Keep one.
 - **R09, zero amounts.** No line in this shop costs ₹0 (the cheapest is ₹69.00), so a zero `line_total` is treated like a missing one. A missing amount is never turned into 0: it is rebuilt (`amount_recalculated = true` in processed orders) or the row is rejected. A payment has nothing to rebuild from, so a missing payment amount is always rejected.
 - **R10, the aliases.** The data itself (checked 2026-12-28) holds 89 spellings of 39 cities among customers and 92 in shipping addresses, and they differ only in casing (`delhi`, `DELHI`, `Delhi`). The alias list (`CITY_ALIASES` in `data-platform/pipeline/common/cleaning_rules.py`) adds the older names of those same cities (`bombay`, `bangalore`, `gurgaon`, `madras`, …) and maps them to the spelling the data already uses.
+- **ENC01, the repair.** Two kinds of damage can be undone exactly. Mojibake (`PunÃ©`: UTF-8 bytes that were decoded as Windows-1252) is encoded back to Windows-1252 and decoded as UTF-8 (`Puné`). A row of raw Latin-1 bytes (`Pun\xe9`) is read byte for byte and decoded as Latin-1. Either way the row stays, with `encoding_repaired = true` in processed customers and products, so the repaired rows can be counted and checked. A `�` (U+FFFD) that was already in the source means the original character is lost: that row is still rejected. Repair runs before R10, so `PunÃ©` becomes `Puné` and then the standard city spelling.
+- **R14, revenue.** Cancelled and returned orders are valid data and stay in processed/ (they matter for cancellation and return rates). They are left out only when revenue is summed. `refund_requested` maps to `DELIVERED` (the goods have not come back), so it is revenue until it becomes `RETURNED`. Every aggregate that reports revenue calls `apply_revenue_filter()`; none filters statuses on its own, so "revenue" means the same thing in every table.
 - **R07 and late events.** `received_at` is never checked against the window or changed: a late event arrived after it happened, which is not an error.
 - **R11, email domains.** The simulator gave its made-up shoppers addresses at real mail providers (`gmail.com`, `yahoo.com`, …), and the database keeps them. The export rewrites every domain on the known-provider list (`REAL_EMAIL_DOMAINS` in `backend/scripts/verify_exports.py`) to `example.com` and keeps the part before the `@`: `isaac_bakshi@yahoo.com` → `isaac_bakshi@example.com`. The simulator's typo domains (`gmai.com`, `yahoo.co`, `outlok.com`, …) are not providers and stay, so the pipeline can still find them. A domain on neither list stays too, but the export prints a warning for a person to decide. `verify_exports` fails if a known provider is left.
 
@@ -285,3 +288,90 @@ makes the output repeatable: the same input, seed and rate give byte-identical f
 
 Phase B5's tests compare the cleaning output with this file: every listed row must be rejected,
 fixed or deduplicated as its `expected_handling` says, and nothing else may be.
+
+## Gold datasets: `data/lake/analytics/` (phases B6 and B7)
+
+Every Gold dataset is Parquet (Snappy), in `<folder>/batch_id=<the processed batch it was built
+from>/`, with a `_manifest.json` (inputs and their row counts, the checks that passed, run_id).
+Money is ₹ (`decimal`), to the paisa. Dates are Indian dates (IST, Asia/Kolkata): an order placed
+at 18:45 UTC on 1 December counts for 2 December. Revenue is R14. Every row also has the `run_id`
+that wrote it.
+
+### `enriched-orders/`: one row per order line
+
+Processed orders LEFT JOIN customers (on `customer_id`) LEFT JOIN products (on `product_id`).
+Exactly as many rows as processed orders, or the job fails.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `order_id`, `line_no` | integer | The grain: one order line |
+| `customer_id`, `product_id` | integer | Natural keys |
+| `quantity` | integer | |
+| `unit_price`, `discount_per_unit`, `line_total` | decimal | ₹; `line_total` = what the line cost, after discount, GST included |
+| `amount_recalculated` | boolean | R09 rebuilt `line_total` |
+| `order_status` | string | PLACED, SHIPPED, DELIVERED, CANCELLED or RETURNED (all of them: R14 is applied later) |
+| `order_timestamp`, `updated_at` | timestamp | UTC |
+| `customer_name`, `email`, `city` | string | From customers. `Unknown` when the customer was not found (`email` is then null); `city` is also `Unknown` for a known customer without one |
+| `product_name`, `category`, `price` | string, string, decimal | From products (`category` is the product's `category_name`). `Unknown` (and `price` null) when the product was not found |
+| `customer_found`, `product_found` | boolean | false: the key had no match. The job logs how many such lines (orphans) there are |
+
+### `order-payment-summary/`: one row per order that has payments
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `order_id` | integer | |
+| `total_paid` | decimal | ₹, the sum of `SUCCESS` payments only; 0.00 if none succeeded |
+| `payment_count`, `successful_payment_count` | integer | All attempts; successful ones |
+| `latest_payment_method`, `latest_payment_status`, `latest_payment_timestamp` | string, string, timestamp | Of the latest attempt by `payment_timestamp` |
+
+Payments are kept out of `enriched-orders` on purpose: they belong to an order, not to a line, and
+joining them to lines would repeat each payment once per line.
+
+### `star-schema/`: a fact table and three dimensions
+
+| Table | Grain | Columns |
+| --- | --- | --- |
+| `fact_sales` | one order line | `sale_key` (surrogate), `order_id`, `line_no`, `customer_key`, `product_key`, `date_key`, `quantity`, `unit_price`, `line_total`, `discount_per_unit`, `customer_found`, `product_found`, `order_status`, `order_timestamp` |
+| `dim_customer` | one customer, plus Unknown | `customer_key` (surrogate; −1 = Unknown), `customer_id`, `customer_name`, `email`, `city` |
+| `dim_product` | one product, plus Unknown | `product_key` (surrogate; −1 = Unknown), `product_id`, `product_name`, `category`, `price`, `active` |
+| `dim_date` | one IST calendar day | `date_key` (integer `YYYYMMDD`), `full_date`, `year`, `month`, `day`, `day_of_week` (1 = Monday … 7 = Sunday), `day_name`, `month_name`, `is_weekend`, `quarter` |
+
+Surrogate keys are numbered 1, 2, 3, … in natural-key order. `dim_date` runs from 30 days before
+the first order's date to 30 days after the last. Every `customer_key`, `product_key` and
+`date_key` in `fact_sales` is in its dimension (the job checks, and fails otherwise).
+
+### Sales aggregates (B7, from `enriched-orders`, R14 applied)
+
+| Dataset | Grain | Columns |
+| --- | --- | --- |
+| `daily-sales/` | IST day | `sale_date`, `total_revenue` (₹), `total_orders` (distinct orders), `total_items_sold` (units), `avg_order_value` (₹, revenue ÷ orders) |
+| `monthly-sales/` | IST month | `sale_year`, `sale_month`, the same four measures, `revenue_growth_pct` (% against the previous month, rounded to 2 places; null for the first month, or if the previous month had no revenue) |
+| `product-performance/` | product | `product_id`, `product_name`, `category`, `total_revenue`, `total_quantity_sold`, `order_count`, `avg_unit_price` (₹, mean of the lines' `unit_price`) |
+| `customer-analysis/` | customer | `customer_id`, `customer_name`, `city`, `total_revenue`, `order_count`, `first_order_date`, `last_order_date`, `avg_order_value` |
+
+Only products and customers that have revenue appear. Before publishing, the job checks that
+`SUM(total_revenue)` is the same, to the paisa, in all four tables and in revenue computed straight
+from `enriched-orders` with SQL, that orders and units add up too, and it recalculates three days
+(first, middle, last) in plain Python and logs them.
+
+### Payment aggregates (B7, from processed payments)
+
+| Dataset | Grain | Columns |
+| --- | --- | --- |
+| `payment-analysis/` | IST day × payment method | `payment_date`, `payment_method`, `total_payments`, `successful_count`, `failed_count`, `pending_count`, `refunded_count`, `success_rate` (successful ÷ total, 4 places), `total_amount_successful` (₹) |
+| `payment-method-summary/` | payment method | `payment_method`, `total_count`, `successful_count`, `failed_count`, `success_rate`, `total_amount` (₹, all attempts), `avg_amount` (₹) |
+
+Every method in the catalog (`CARD`, `UPI`, `COD`, `WALLET`) has a summary row, used or not; with no
+payments, `success_rate` and `avg_amount` are null rather than a division by zero. Payments are not
+revenue: R14 applies to order lines.
+
+### Inventory aggregates (B7, from processed inventory and products)
+
+| Dataset | Grain | Columns |
+| --- | --- | --- |
+| `inventory-status/` | variant × warehouse | `product_id`, `variant_id`, `sku`, `product_name`, `category`, `warehouse_id`, `stock_quantity`, `low_stock_threshold`, `stock_level`, `needs_reorder` |
+| `low-stock-alerts/` | variant × warehouse, stock ≤ 10 | `product_id`, `variant_id`, `sku`, `product_name`, `category`, `warehouse_id`, `stock_quantity`, `alert_level` (`OUT_OF_STOCK` or `LOW`) |
+
+`stock_level`: `OUT_OF_STOCK` at 0, `LOW` at 1–10, `NORMAL` at 11–100, `HIGH` above 100.
+`needs_reorder` is true at 10 or fewer. These are shop-wide thresholds; each variant's own
+`low_stock_threshold` (the shop's warning level) is kept alongside.

@@ -194,6 +194,9 @@ docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion    
 docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --incremental   # MySQL → data/lake/raw/
 docker compose run --rm pipeline python -m pipeline.catalog.validate                          # raw vs the schema catalog
 docker compose run --rm pipeline python -m pipeline.cleaning                                  # raw → processed/ + rejected/ (PySpark)
+docker compose run --rm pipeline python -m pipeline.transformation                            # processed/ → analytics/: joins, star schema
+docker compose run --rm pipeline python -m pipeline.aggregation                               # analytics/: sales, payments, inventory
+docker compose run --rm pipeline python -m pipeline --all                                     # clean → join → aggregate
 ```
 
 The lake's layers and rules are described in [`docs/architecture.md`](docs/architecture.md).

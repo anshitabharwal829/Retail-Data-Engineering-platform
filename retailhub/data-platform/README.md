@@ -1,7 +1,7 @@
 # RetailHub data platform
 
 Part B of the project: a data pipeline built on the shop's data. Plain Python for extraction,
-PySpark (3.5, local mode, Java 17 in the image) for cleaning; DuckDB and object storage come in
+PySpark (3.5, local mode, Java 17 in the image) for cleaning, joins and aggregates; DuckDB and object storage come in
 later phases. Everything runs locally and is free.
 
 | Phase | What | Status |
@@ -11,6 +11,8 @@ later phases. Everything runs locally and is free.
 | B3 | The data lake: raw, processed, analytics and rejected layers (`data/lake/`, `pipeline/common/lake.py`) | done |
 | B4 | The schema catalog and validation (`pipeline/catalog/`) | done |
 | B5 | PySpark cleaning jobs: raw → processed and rejected (`pipeline/cleaning/`) | done |
+| B6 | Joins and the star schema: processed → analytics (`pipeline/transformation/`) | done |
+| B7 | Sales, payment and inventory aggregates, revenue rule R14 (`pipeline/aggregation/`) | done |
 
 The design, the layers and the rules every job follows are in [`docs/architecture.md`](../docs/architecture.md).
 
@@ -53,6 +55,18 @@ docker compose run --rm pipeline sh -c "python -m pipeline.ingestion.file_ingest
     && python -m pipeline.cleaning --input-dir /data/test-lake/raw --output-dir /data/test-lake/processed --reject-dir /data/test-lake/rejected \
     && python -m pipeline.cleaning.verify_against_answer_key --reject-dir /data/test-lake/rejected --answer-key /data/dirty/answer_key.json"
 
+# Join processed → analytics: enriched orders, payment summary, star schema (B6)
+docker compose run --rm pipeline python -m pipeline.transformation
+docker compose run --rm pipeline python -m pipeline.transformation --input-dir /data/lake/processed --output-dir /data/lake/analytics
+
+# Aggregate → analytics: sales, payments, inventory (B7), or one of them
+docker compose run --rm pipeline python -m pipeline.aggregation
+docker compose run --rm pipeline python -m pipeline.aggregation --job sales --input-dir /data/lake/analytics --output-dir /data/lake/analytics
+
+# Everything after ingestion: clean → join → aggregate (stops at the first stage that fails)
+docker compose run --rm pipeline python -m pipeline --all
+docker compose run --rm pipeline python -m pipeline --all --raw-dir /data/test-lake/raw --lake-dir /data/test-lake
+
 # Tests, lint, types
 docker compose run --rm pipeline pytest
 docker compose run --rm pipeline sh -c "ruff check . && mypy"
@@ -79,8 +93,20 @@ pipeline/
 │   ├── clean_*.py         one job per dataset: its rules in order, and its fixes
 │   ├── __main__.py        python -m pipeline.cleaning
 │   └── verify_against_answer_key.py   cleaning output vs the dirty generator's answer key
+├── transformation/
+│   ├── join_retail_data.py  enriched-orders (LEFT JOINs) and order-payment-summary
+│   ├── star_schema.py     fact_sales, dim_customer, dim_product, dim_date, and their checks
+│   └── __main__.py        python -m pipeline.transformation
+├── aggregation/           (README.md: the jobs, R14, the reconciliation)
+│   ├── sales_aggregation.py   daily, monthly, product, customer sales; revenue reconciliation
+│   ├── payment_analysis.py    per day and method; per method
+│   ├── inventory_analysis.py  stock levels, low-stock alerts
+│   └── __main__.py        python -m pipeline.aggregation [--job sales|payments|inventory]
+├── __main__.py            python -m pipeline --all: clean → join → aggregate
 ├── common/
 │   ├── spark.py           the local SparkSession
+│   ├── gold.py            read processed/analytics partitions; write Parquet, verify, publish
+│   ├── revenue.py         R14: apply_revenue_filter()
 │   ├── cleaning_rules.py  R07, R09, R10, ENC01 as Python and as Spark expressions
 │   ├── reconciliation.py  input = valid + rejected + duplicates, or fail
 │   ├── config.py          settings from the environment
@@ -131,6 +157,23 @@ Each job prints its reconciliation, and fails without publishing anything if
 `input ≠ valid + rejected + duplicates`. Rerunning on the same raw batch replaces the partition;
 the rules, their order and the reasons are in [`docs/data-dictionary.md`](../docs/data-dictionary.md#business-rules)
 and the design in [`docs/architecture.md`](../docs/architecture.md#cleaning-raw-to-processed-and-rejected-phase-b5).
+
+## The analytics layer
+
+```
+data/lake/analytics/enriched-orders/batch_id=<processed batch>/part-….snappy.parquet + _manifest.json
+data/lake/analytics/order-payment-summary/…
+data/lake/analytics/star-schema/{fact_sales,dim_customer,dim_product,dim_date}/…
+data/lake/analytics/{daily-sales,monthly-sales,product-performance,customer-analysis}/…
+data/lake/analytics/{payment-analysis,payment-method-summary,inventory-status,low-stock-alerts}/…
+```
+
+Every job prints a summary (rows out, rows in) and its checks, and publishes an output only after
+counting its rows back from the Parquet files. On the current data: 20,562 order lines, 0 orphans,
+revenue (R14) ₹21,256,110.52, equal in all four sales tables and in a direct SQL sum. The
+columns are in [`docs/data-dictionary.md`](../docs/data-dictionary.md#gold-datasets-datalakeanalytics-phases-b6-and-b7);
+the star schema, the grain and why the aggregates are precomputed in
+[`docs/architecture.md`](../docs/architecture.md#joins-and-the-star-schema-processed-to-analytics-phase-b6).
 
 ## What each extractor checks
 

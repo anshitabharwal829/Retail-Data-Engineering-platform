@@ -34,8 +34,11 @@ data/
 │   │   └── <dataset>/ingest_date=YYYY-MM-DD/batch_id=<UTC time>-<run>/<file> + _manifest.json
 │   ├── processed/           Silver: customers, products, orders, payments, inventory, events
 │   │   └── <dataset>/batch_id=<newest raw batch it was built from>/<dataset>.csv|.jsonl + _manifest.json
-│   ├── analytics/           Gold: enriched_orders, daily_sales, monthly_sales, product_performance,
-│   │                              customer_analysis, payment_analysis, inventory_status
+│   ├── analytics/           Gold (Parquet, Snappy): enriched-orders, order-payment-summary,
+│   │   │                          star-schema/{fact_sales,dim_customer,dim_product,dim_date},
+│   │   │                          daily-sales, monthly-sales, product-performance, customer-analysis,
+│   │   │                          payment-analysis, payment-method-summary, inventory-status, low-stock-alerts
+│   │   └── <dataset>/batch_id=<the processed batch it was built from>/part-….snappy.parquet + _manifest.json
 │   └── rejected/            customers, products, orders, payments, inventory, events
 │       └── <dataset>/batch_id=<the same>/<dataset>.csv|.jsonl + _manifest.json
 ├── test-lake/               a scratch lake for the dirty test files (raw, processed, rejected): never the real one
@@ -48,7 +51,7 @@ data/
 | `lake/raw/` | Bronze | Data exactly as it arrived, byte for byte, one folder per ingestion batch, with a manifest (source, rows, SHA-256, schema findings, run_id) | the extractors | B2, B3 |
 | `lake/processed/` | Silver | The same datasets cleaned: typed per the catalog, cities standardised (R10), missing order amounts rebuilt (R09), duplicates removed (R08), every row carrying its run_id | the cleaning jobs | B5 |
 | `lake/rejected/` | Quarantine | Rows that broke a rule, with their raw values plus `rule_id`, `reject_code`, `reject_reason`, `source_file`, `source_row`, `run_id`, `rejected_at`, so nothing is dropped silently | the cleaning jobs | B5 |
-| `lake/analytics/` | Gold | Joined and aggregated datasets for reports (the seven listed above) | the transformation jobs | B6, B7 |
+| `lake/analytics/` | Gold | Joined data, the star schema and precomputed aggregates for reports (listed above), as Parquet | the transformation (B6) and aggregation (B7) jobs | B6, B7 |
 
 The exact folder of every dataset in every layer is in the catalog
 (`get_location("orders", layer="processed")`), so no job hard-codes a path.
@@ -119,7 +122,8 @@ too. They are not enforced by the filesystem; tests and code review keep to them
                                                      │ (Silver) clean   │ │ failed rows +    │
                                                      │ typed, deduped   │ │ rule_id, reason  │
                                                      └────────┬─────────┘ └──────────────────┘
-                                                              │ transformation jobs (B6, B7)
+                                                              │ joins + star schema (B6),
+                                                              │ aggregates, revenue rule R14 (B7)
                                                               ▼
                                                      ┌──────────────────┐
                                                      │ analytics/       │──► DuckDB / Athena (B8)
@@ -137,7 +141,7 @@ too. They are not enforced by the filesystem; tests and code review keep to them
 | Cleaning and transformation | PySpark 3.5 (`local[*]`, Java 17), from B5 | the same code on AWS Glue or EMR | Rules over a million-plus events and joins across datasets; the same code runs on a laptop and on a cluster |
 | Querying | (none yet) | DuckDB locally, Athena on AWS, from B8 | SQL straight over the lake's files, with no warehouse to load |
 | Storage | The local filesystem (`data/lake/`) | S3 | The layout (`layer/dataset/partition=…/`) is the same as S3 object keys, so the move only changes the root |
-| File formats | As received (CSV, JSON, JSONL) in raw; CSV and JSON lines in processed and rejected | Parquet in processed and analytics (B8) | Columnar, compressed, typed: much faster to query |
+| File formats | As received (CSV, JSON, JSONL) in raw; CSV and JSON lines in processed and rejected; Parquet (Snappy) in analytics | Parquet in processed too | Columnar, compressed, typed: much faster to query |
 | Orchestration | A CLI runner (`docker compose run … python -m …`) | Glue Workflows or Step Functions | Each job is already one command with an exit code, which a scheduler can call |
 | Metadata | `pipeline/catalog/schemas.yaml` | the Glue Data Catalog | The same idea: a table's schema and location, kept apart from its data |
 
@@ -305,3 +309,149 @@ same input, and sort their output, so a rerun gives the same rows in the same or
 reconcile. `BaseCleaner.run()` does them in one place, so no job can skip reconciliation or write
 differently; a job only lists its rules and fixes. In production the same place would also send
 alerts and route rejected rows to a dead-letter queue for review.
+
+## Joins and the star schema: processed to analytics (phase B6)
+
+`python -m pipeline.transformation` reads the newest processed partition of orders, customers,
+products and payments, and writes:
+
+- **`enriched-orders`**: every order line with its customer and product, a wide table that a
+  report can read without joining anything.
+- **`order-payment-summary`**: one row per order, its payments summed up.
+- **`star-schema/`**: the same sales as a fact table and three dimensions.
+
+```
+                         ┌──────────────────────┐
+                         │ dim_date             │
+                         │ date_key  PK (YYYYMMDD)
+                         │ full_date, year,     │
+                         │ month, day_of_week,  │
+                         │ is_weekend, quarter… │
+                         └──────────┬───────────┘
+                                    │
+┌──────────────────────┐   ┌────────┴─────────────┐   ┌──────────────────────┐
+│ dim_customer         │   │ fact_sales           │   │ dim_product          │
+│ customer_key  PK     ├───┤ sale_key        PK   ├───┤ product_key  PK      │
+│ customer_id  (natural)   │ customer_key    FK   │   │ product_id  (natural)│
+│ customer_name, email,│   │ product_key     FK   │   │ product_name,        │
+│ city                 │   │ date_key        FK   │   │ category, price,     │
+│ -1 = Unknown         │   │ order_id, line_no    │   │ active               │
+└──────────────────────┘   │ quantity, unit_price,│   │ -1 = Unknown         │
+                           │ discount_per_unit,   │   └──────────────────────┘
+                           │ line_total (₹)       │
+                           │ order_status, …      │
+                           └──────────────────────┘
+```
+
+### Star schema and OLTP
+
+The shop's MySQL database is an **OLTP** schema: normalised (an order, its items, its address, its
+payments and the product's variants each in a table of their own) so that a write changes one row
+in one place and stays consistent. That is right for taking orders and wrong for questions like
+"revenue by category by month": they need five joins and scan everything.
+
+A **star schema** is built for those reads. The measures sit in one central **fact** table, and
+everything a report filters or groups by sits in a few wide, flat **dimension** tables, each one
+join away. Dimensions repeat data on purpose (the category name is in every product row, not in a
+table of its own): the warehouse is written once per run and read many times.
+
+### Facts and dimensions
+
+- A **fact** is something that happened and can be measured: a sale of a product, in an order,
+  on a day. Its columns are the numbers to add up (`quantity`, `line_total`) and keys to the
+  dimensions. It is long and narrow and grows with every sale.
+- A **dimension** describes the who, what and when: the customer, the product, the date. It is
+  short and wide and changes slowly. `dim_date` is generated, not read: one row per day, with the
+  attributes reports group by (weekday, month name, weekend, quarter), so no query has to compute
+  them. It runs 30 days past the first and last order on either side, so a report can show the
+  quiet days around the data.
+
+### The grain
+
+The **grain** of a fact table is what one row stands for, decided before anything else. Here it is
+**one order line** (`order_id`, `line_no`): the finest level the source has. From it any coarser
+answer can be summed (orders, days, months, categories); a fact table at order grain could not say
+which products sold. Each measure must be true at the grain: `line_total` is the line's amount, so
+it can be summed. Payments are at **order** grain, so they are not columns of `fact_sales`
+(joining them in would repeat a payment once per line); they get their own table at their own
+grain, `order-payment-summary`.
+
+### Surrogate and natural keys
+
+`customer_id` and `product_id` are **natural keys**: the ids the shop uses. The dimensions also
+have **surrogate keys** (`customer_key`, `product_key`, `sale_key`): numbers that belong to the
+warehouse alone. They let the warehouse have rows the shop never had (the Unknown member, −1),
+keep the facts independent of how the source numbers things, and are the hook for history later
+(a slowly changing dimension keeps several rows for one customer, one per version, each with its
+own key and the same `customer_id`). They are numbered in natural-key order, so the same input
+gives the same keys on every run. `date_key` is a **smart key** (`20261228`): readable and
+sortable, and a date never changes.
+
+### LEFT JOIN and the Unknown member
+
+Cleaning (R02) already rejects order lines whose customer or product does not exist, so in the
+current data every line finds both. The joins do not rely on it: they are LEFT JOINs, so a line
+that passed cleaning is never lost because a dimension row is missing (a customer deleted later, a
+product cleaned out of processed/ while its orders stayed). Such a line keeps its revenue, gets
+`customer_found` / `product_found = false` and `Unknown` names in `enriched-orders`, and points at
+the dimension's **Unknown member** (key −1) in `fact_sales`. Reports then show the money under
+"Unknown" instead of quietly dropping it, and an INNER JOIN from the fact to any dimension still
+returns every fact row. The job logs a warning with the number of orphan lines and keys.
+
+### The checks
+
+- `enriched-orders` must have exactly as many rows as processed orders. A LEFT JOIN on a unique
+  key cannot add or lose rows, so a mismatch means a dimension key is duplicated: the job fails.
+- `order-payment-summary`'s `payment_count`s must add up to the processed payments.
+- Every surrogate key is unique, both Unknown members exist, every key in `fact_sales` is found in
+  its dimension, and `fact_sales` has as many rows as `enriched-orders`.
+
+Every output is written to a staging folder, its rows counted back from the Parquet files and
+compared with what was expected, and only then renamed into place (`pipeline/common/gold.py`).
+Rerunning on the same processed batch replaces the partition.
+
+## Aggregates: analytics to analytics (phase B7)
+
+`python -m pipeline.aggregation` builds the report tables (listed in
+[`data-dictionary.md`](data-dictionary.md#gold-datasets-datalakeanalytics-phases-b6-and-b7)): sales
+per day, month, product and customer from `enriched-orders`; payments per day and method from
+processed payments; stock levels and low-stock alerts from processed inventory and products.
+
+### Why precompute aggregates
+
+A dashboard asks the same few questions every time it opens: revenue today, this month against
+last month, the top products. Answering them from 20,000 order lines (or, later, millions) on
+every page load repeats the same scan; the aggregates answer them from 91 daily rows or 4 monthly
+rows. They also pin each number down: "revenue on 1 December" is computed once, in one place,
+with one rule, and every report that shows it shows the same value. The cost is that they are only
+as fresh as the last run, and a new question that they do not cover still needs the fact table,
+which is why `enriched-orders` and the star schema are kept too.
+
+### One revenue rule
+
+Revenue is defined once, as **R14**: the `line_total` of `PLACED`, `SHIPPED` and `DELIVERED` lines
+(`apply_revenue_filter()` in `pipeline/common/revenue.py`). It is a business filter, not a cleaning
+rule: cancelled and returned orders are valid, stay in processed/ and in `enriched-orders`, and
+only leave the sum when revenue is aggregated. Every revenue aggregate calls the function, so no
+table can quietly count cancelled orders.
+
+### Reconciliation
+
+The sales job does not publish anything unless all of these hold:
+
+- revenue computed straight from `enriched-orders` with Spark SQL = `SUM(daily-sales.total_revenue)`
+  = `SUM(monthly-sales…)` = `SUM(product-performance…)` = `SUM(customer-analysis…)`, to the paisa
+  (decimals throughout, never floating point);
+- the daily orders and units add up to the distinct orders and units in `enriched-orders`;
+- three days (the first, the middle and the last) recalculated in plain Python from the order
+  lines (IST date, R14, sums) match `daily-sales`. The values are logged.
+
+The payment job checks that its counts add up to the processed payments, and the inventory job
+that every inventory row has a status and every row with 10 or fewer units an alert.
+
+### Dates
+
+Business dates are Indian dates: the shop is in India, and an order at 23:30 IST belongs to that
+day, even though in UTC (how every timestamp is stored) it is still 18:00 the same day, and an
+order at 00:15 IST is 18:45 UTC the day before. Timestamps stay UTC everywhere; only the
+`sale_date` / `payment_date` / `date_key` derived from them use Asia/Kolkata.
