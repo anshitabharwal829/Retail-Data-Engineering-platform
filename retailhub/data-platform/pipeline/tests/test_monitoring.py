@@ -85,7 +85,7 @@ def test_the_audit_record_has_every_stage(tiny_lake: TinyLake) -> None:
     assert record["started_at"] < record["finished_at"] and record["duration_seconds"] > 0
     stages = {s["stage"]: s for s in record["stages"]}
     assert list(stages) == ["cleaning", "transformation", "aggregation"]
-    assert stages["cleaning"]["datasets"]["orders"] == {"input": 9, "valid": 9, "rejected": 0, "duplicates": 0}
+    assert stages["cleaning"]["datasets"]["orders"] == {"mode": "full", "input": 9, "valid": 9, "rejected": 0, "duplicates": 0}
     assert set(stages["cleaning"]["datasets"]) == {"customers", "products", "orders", "payments", "inventory", "events"}
     assert stages["transformation"]["datasets"]["enriched_orders"] == {"input": 9, "output": 9, "orphans": 0}
     assert stages["aggregation"]["datasets"]["daily_sales"] == {"output": 5}
