@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Proxies in front of the API that append to X-Forwarded-For (docker-compose: the Vite dev server)
     trusted_proxy_hops: int = 0
     enable_hsts: bool = False  # turn on only when the site is served over HTTPS
+    # The data platform's lake (phase B12): the dashboard reads its Gold Parquet with DuckDB
+    lake_dir: str = "/data/lake"
+    lake_cache_seconds: float = 300.0
 
     @property
     def database_url(self) -> URL:

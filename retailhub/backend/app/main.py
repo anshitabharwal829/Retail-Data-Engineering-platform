@@ -18,6 +18,7 @@ from app.routers import (
     admin_customers,
     admin_orders,
     admin_products,
+    analytics,
     auth,
     cart,
     catalog,
@@ -77,6 +78,7 @@ app.exception_handler(AdminCatalogError)(admin_products.admin_catalog_error_hand
 app.include_router(admin_customers.router)
 app.include_router(admin_coupons.router)
 app.include_router(admin_analytics.router)
+app.include_router(analytics.router)
 app.include_router(events.router)
 
 
