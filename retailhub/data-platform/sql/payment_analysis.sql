@@ -1,9 +1,27 @@
--- Payment analysis (phase B8). Run with:
+-- ═══════════════════════════════════════════════════════
+-- Revenue Rule (R14): Revenue includes only orders with
+-- status IN ('PLACED', 'SHIPPED', 'DELIVERED').
+-- CANCELLED and RETURNED orders are excluded.
+-- Queries that compute revenue MUST apply this filter.
+-- See: pipeline/common/revenue.py
+-- ═══════════════════════════════════════════════════════
+-- Payment analysis (phases B8, B9): question 4. Run with:
 --   docker compose run --rm -T pipeline python -m pipeline.query --file sql/payment_analysis.sql
--- Payments are attempts to pay for an order; they are not revenue (R14 is about order lines).
+-- Payments are attempts to pay for an order; they are not revenue, so R14 does not apply to them.
 -- Amounts are ₹; dates are Indian (IST) dates.
 
--- Payment failure rate by method: how often each way of paying fails
+-- Question 4: payment failure percentage overall: of all payment attempts, how many failed.
+-- Does NOT apply R14 — payments, not revenue: every attempt counts
+-- Sample: payment_failure_rates
+SELECT sum(total_count)                                                   AS payments,
+       sum(failed_count)                                                  AS failed,
+       round(100.0 * sum(failed_count) / nullif(sum(total_count), 0), 2)  AS failure_rate_pct,
+       round(100.0 * sum(successful_count) / nullif(sum(total_count), 0), 2) AS success_rate_pct
+FROM read_parquet('data/lake/analytics/payment-method-summary/**/*.parquet');
+
+-- Question 4: payment failure percentage by method: how often each way of paying fails.
+-- Does NOT apply R14 — payments, not revenue: every attempt counts
+-- Sample: payment_failure_rates
 SELECT payment_method,
        total_count,
        failed_count,
@@ -12,23 +30,26 @@ SELECT payment_method,
 FROM read_parquet('data/lake/analytics/payment-method-summary/**/*.parquet')
 ORDER BY failure_rate_pct DESC NULLS LAST, payment_method;
 
--- Daily payment success rate trend: the share of payments that succeeded each day, all methods together
+-- Question 4: daily payment success rate trend: the share of payments that succeeded each day.
+-- Does NOT apply R14 — payments, not revenue
 SELECT payment_date,
-       sum(total_payments)                                                    AS payments,
-       sum(successful_count)                                                  AS successful,
+       sum(total_payments)                                                      AS payments,
+       sum(successful_count)                                                    AS successful,
        round(100.0 * sum(successful_count) / nullif(sum(total_payments), 0), 2) AS success_rate_pct
 FROM read_parquet('data/lake/analytics/payment-analysis/**/*.parquet')
 GROUP BY payment_date
 ORDER BY payment_date;
 
--- Average payment amount by method: how large a payment is, by how it is paid (all attempts)
+-- Question 4: average payment amount by method (every attempt).
+-- Does NOT apply R14 — payments, not revenue
 SELECT payment_method, total_count, total_amount, avg_amount
 FROM read_parquet('data/lake/analytics/payment-method-summary/**/*.parquet')
 WHERE total_count > 0
-ORDER BY avg_amount DESC;
+ORDER BY avg_amount DESC, payment_method;
 
--- Refund rate by month: the share of payments refunded each month (the partition columns year, month
--- make this read only the months asked for when filtered)
+-- Question 4: refund rate by month: the share of payments refunded each month. The partition
+-- columns year and month make a filter on them read only the months asked for.
+-- Does NOT apply R14 — payments, not revenue
 SELECT year, month,
        sum(total_payments)                                                    AS payments,
        sum(refunded_count)                                                    AS refunded,

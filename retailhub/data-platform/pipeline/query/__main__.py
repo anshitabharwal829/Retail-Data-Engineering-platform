@@ -27,7 +27,7 @@ MAX_ROWS = 50
 
 def show(engine: DuckDBEngine, sql: str, title: str = "") -> None:
     if title:
-        print(f"\n-- {title}")
+        print("\n" + "\n".join(f"-- {line}" for line in title.splitlines()))
     relation = engine.conn.sql(engine.localize(sql))
     if relation is None:  # SET, CREATE, … return no rows
         print("OK")

@@ -118,7 +118,7 @@ class DuckDBEngine:
 
 
 def split_statements(text: str) -> list[tuple[str, str]]:
-    """A .sql file as (title, statement) pairs. The title is the statement's leading -- comment lines."""
+    """A .sql file as (comment, statement) pairs: the comment is the block of -- lines just above the statement."""
     statements, current, quote = [], [], False
     i = 0
     while i < len(text):
@@ -158,6 +158,6 @@ def split_statements(text: str) -> list[tuple[str, str]]:
                 blocks.append([])
             else:
                 break
-        title = next((" ".join(b) for b in reversed(blocks) if b), "")
+        title = next(("\n".join(b) for b in reversed(blocks) if b), "")
         out.append((title, body))
     return out
