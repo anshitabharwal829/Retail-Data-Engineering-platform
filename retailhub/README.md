@@ -9,7 +9,7 @@ Everything runs locally and is free. All data is synthetic.
 - [Architecture](#architecture)
 - [Testing and CI](#testing-and-ci)
 - [Screenshots](#screenshots)
-- Reference: [docs/DATABASE.md](docs/DATABASE.md) (tables and rules), [docs/SIMULATOR.md](docs/SIMULATOR.md) (traffic simulator)
+- Reference: [docs/DATABASE.md](docs/DATABASE.md) (tables and rules), [docs/SIMULATOR.md](docs/SIMULATOR.md) (traffic simulator), [docs/architecture.md](docs/architecture.md) (data platform design)
 
 ## Setup
 
@@ -190,9 +190,12 @@ The pipeline lives in [`data-platform/`](data-platform/README.md) and runs in it
 which `docker compose up` does not start:
 
 ```bash
-docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion                  # files → data/landing/
-docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --incremental   # MySQL → data/landing/
+docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion                  # files → data/lake/raw/
+docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --incremental   # MySQL → data/lake/raw/
+docker compose run --rm pipeline python -m pipeline.catalog.validate                          # raw vs the schema catalog
 ```
+
+The lake's layers and rules are described in [`docs/architecture.md`](docs/architecture.md).
 
 It reads MySQL as `pipeline_reader`, a user that can only `SELECT`. New databases create it from
 `PIPELINE_DB_PASSWORD` in `.env`; on an existing one, run

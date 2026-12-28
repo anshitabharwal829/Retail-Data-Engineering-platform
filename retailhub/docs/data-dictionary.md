@@ -4,6 +4,11 @@ The data platform (phase B) reads six source files exported from the shop's MySQ
 file describes them, and the business rules (R01–R11) that the cleaning jobs check. A rejected
 row carries the rule ID in its `reject_reason`.
 
+The same columns, types, keys and allowed values are in machine-readable form in the schema
+catalog, [`data-platform/pipeline/catalog/schemas.yaml`](../data-platform/pipeline/catalog/schemas.yaml),
+which the pipeline reads (see [architecture.md](architecture.md#the-catalog-and-the-data)). When
+a column changes, update both.
+
 ```bash
 docker compose exec backend python -m scripts.export_data          # writes retailhub/data/exports/, then checks it
 docker compose exec backend python -m scripts.generate_dirty_data  # writes retailhub/data/dirty/ + answer_key.json

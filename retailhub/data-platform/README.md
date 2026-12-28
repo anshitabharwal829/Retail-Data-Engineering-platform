@@ -6,7 +6,11 @@ DuckDB and object storage come in later phases. Everything runs locally and is f
 | Phase | What | Status |
 | --- | --- | --- |
 | B1 | Source files, dirty test data, data dictionary (`backend/scripts/`, `docs/data-dictionary.md`) | done |
-| B2 | Source extractors into the landing zone (`pipeline/ingestion/`) | done |
+| B2 | Source extractors (`pipeline/ingestion/`) | done |
+| B3 | The data lake: raw, processed, analytics and rejected layers (`data/lake/`, `pipeline/common/lake.py`) | done |
+| B4 | The schema catalog and validation (`pipeline/catalog/`) | done |
+
+The design, the layers and the rules every job follows are in [`docs/architecture.md`](../docs/architecture.md).
 
 ## Running it
 
@@ -17,10 +21,15 @@ The pipeline has its own container. `docker compose up` does not start it; each 
 # Once, on an existing database: the read-only user (new databases get it automatically)
 docker compose exec mysql bash /docker-entrypoint-initdb.d/02-pipeline-reader.sh
 
-# Land the exported files (B1) unchanged
+# Create the lake's folders (every extractor also does this when it writes to the lake)
+docker compose run --rm pipeline python -m pipeline.common.lake
+
+# Land the exported files (B1) unchanged in data/lake/raw/
 docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion
-docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion --source-dir /data/dirty
 docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion --dataset customers --show-types
+# The dirty files go to a throwaway lake: raw/ is never deleted, so test data must not land there
+docker compose run --rm pipeline sh -c "python -m pipeline.ingestion.file_ingestion --source-dir /data/dirty --output-dir /tmp/lake/raw \
+    && python -m pipeline.catalog.validate --data-dir /tmp/lake/raw"
 
 # Extract straight from MySQL
 docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor                # full load
@@ -29,6 +38,10 @@ docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --
 # Optional: the catalogue through the shop's API
 docker compose run --rm pipeline python -m pipeline.ingestion.api_extractor
 
+# Check the newest raw batch of every dataset against the catalog
+docker compose run --rm pipeline python -m pipeline.catalog.validate
+docker compose run --rm pipeline python -m pipeline.catalog.validate --dataset orders --verbose
+
 # Tests, lint, types
 docker compose run --rm pipeline pytest
 docker compose run --rm pipeline sh -c "ruff check . && mypy"
@@ -36,33 +49,44 @@ docker compose run --rm pipeline sh -c "ruff check . && mypy"
 
 Settings come from environment variables (docker-compose passes `.env`): `PIPELINE_DB_USER`,
 `PIPELINE_DB_PASSWORD`, `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `DATA_DIR` (and optionally
-`SOURCE_DIR`, `LANDING_DIR`, `WATERMARK_FILE`, `API_BASE_URL`). There are no credentials in the code.
+`SOURCE_DIR`, `RAW_DIR`, `LOGS_DIR`, `WATERMARK_FILE`, `CATALOG_FILE`, `API_BASE_URL`). There are no
+credentials in the code.
+
+The old `data/landing/` folder from phase B2 is left as it was; nothing writes to it any more.
 
 ## Layout
 
 ```
 pipeline/
+├── catalog/
+│   ├── schemas.yaml       the catalog: columns, types, keys, allowed values, locations
+│   ├── catalog.py         get_schema(), get_location(), and the checks run when it loads
+│   └── validate.py        newest raw batch of each dataset against the catalog
 ├── common/
 │   ├── config.py          settings from the environment
-│   ├── logging_utils.py   JSON log lines with run_id, job_name, dataset, timestamp
+│   ├── lake.py            the layers, the lake rules, ensure_lake(), latest_batch()
+│   ├── logging_utils.py   JSON log lines with run_id; log files and runs.jsonl
 │   ├── retry.py           backoff 1 s, 2 s, 4 s on transient errors only
-│   ├── schemas.py         the expected columns and types of each source file
-│   ├── landing.py         landing paths, manifests, checksums
+│   ├── schemas.py         does a value fit a type; per-column profiles
+│   ├── profiling.py       read a file once and compare it with its catalog entry
+│   ├── landing.py         batch paths, manifests, checksums
 │   └── report.py          the summary table
 ├── ingestion/
-│   ├── file_ingestion.py  exported files → landing
-│   ├── mysql_extractor.py MySQL → landing, full or incremental
-│   └── api_extractor.py   catalogue API → landing (optional path)
+│   ├── file_ingestion.py  exported files → lake/raw
+│   ├── mysql_extractor.py MySQL → lake/raw, full or incremental
+│   └── api_extractor.py   catalogue API → lake/raw (optional path)
 └── tests/
 ```
 
-## The landing zone
+## The raw layer
 
 ```
-data/landing/<dataset>/ingest_date=2026-12-28/batch_id=20261228T062651Z-9fa268f4/
+data/lake/raw/<dataset>/ingest_date=2026-12-28/batch_id=20261228T064426Z-ec029fe1/
     orders.csv          the data, exactly as it arrived
-    _manifest.json      source, mode, rows, bytes, SHA-256, schema findings, watermark range
+    _manifest.json      source, mode, rows, bytes, SHA-256, schema findings, watermark range, run_id
 data/watermarks.json    where each dataset's incremental extract stopped
+data/logs/<job>/<date>.jsonl   every log line of every run
+data/logs/runs.jsonl           one line per run: run_id, job, status, rows, paths, duration
 ```
 
 - **`ingest_date`** is the day it was landed (UTC). It is not the day the data is about: that is
@@ -78,7 +102,7 @@ data/watermarks.json    where each dataset's incremental extract stopped
 **File ingestion** reads each file once, then copies its bytes unchanged (and checks the copy's
 SHA-256). It reports, and never fixes:
 
-- the header or fields compared with the expected schema (missing, unexpected);
+- the header or fields compared with the catalog (missing, unexpected);
 - each column's type inferred from the data, compared with the expected type (`--show-types` prints them all);
 - rows with a different number of fields from the header; JSON that does not parse; JSONL lines that are broken or cut off;
 - rows holding bytes that are not UTF-8, and rows that look like mojibake.
@@ -99,7 +123,7 @@ nothing else, and every session is also set `READ ONLY`. If the extractor has a 
 can do is run a slow query. It cannot change or delete the shop's data.
 (`test_reader_cannot_write` checks this: an `INSERT` is refused with error 1142.)
 
-**Why land data unchanged (Bronze).** The landing zone is an untouched copy of the source. If the
+**Why land data unchanged (Bronze).** The raw layer is an untouched copy of the source. If the
 cleaning had happened during ingestion and a bug turned up in it later, the original data would be
 gone. With raw copies, a fixed cleaning job can simply run again on the originals. The one
 exception is R11: real mail-provider domains are rewritten during extraction, because personal data
