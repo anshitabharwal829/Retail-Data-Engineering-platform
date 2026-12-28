@@ -1,6 +1,7 @@
 """Shared fixtures: rows shaped like the database returns them, and a fake database."""
 
 import os
+import shutil
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -112,3 +113,15 @@ def reader_engine():
         pytest.skip(f"database not reachable: {error.orig}")
     yield engine
     engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def spark() -> Iterator[Any]:
+    """One local Spark session for all the cleaning tests (starting one takes a few seconds)."""
+    if not (os.environ.get("JAVA_HOME") or shutil.which("java")):
+        pytest.skip("Spark needs Java (8, 11 or 17)")
+    from pipeline.common.spark import get_spark
+
+    session = get_spark("RetailHub-Tests", driver_memory="1g")
+    yield session
+    session.stop()
