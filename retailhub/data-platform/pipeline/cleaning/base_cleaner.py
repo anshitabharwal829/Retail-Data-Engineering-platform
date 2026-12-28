@@ -14,6 +14,11 @@ skip reconciliation or write its output differently.
     processed/<dataset>/batch_id=B/part-….snappy.parquet       typed, cleaned, + run_id (Parquet from B8)
     processed/events/event_year=…/event_month=…/part-….parquet  the one large dataset, partitioned by month
 
+Incremental runs (phase B11) read only the raw batches landed after the dataset's watermark, and
+of them only the rows with updated_at after it; they are cleaned with the same rules, then merged
+into the current processed build: existing + new, one row per business key, the latest updated_at
+winning (on a tie the row already there stays). Reading the same records twice changes nothing.
+
 Both outputs are written to a staging folder first, counted back from the files, reconciled
 (input = valid + rejected + duplicates), and only then moved into place. A rerun on the same
 input batch replaces that build (lake rule 4). processed/ keeps the current build of each dataset
@@ -42,6 +47,7 @@ from pipeline.common.lake import latest_batch
 from pipeline.common.landing import iso, write_json_atomic
 from pipeline.common.logging_utils import JobLogger
 from pipeline.common.reconciliation import Reconciliation, ReconciliationError
+from pipeline.incremental.watermark import Watermark, batch_key, format_ts, relative_batch
 
 TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'"  # what the exports use; the session time zone is UTC
 PATTERNS = {
@@ -90,6 +96,11 @@ class CleanResult:
     notes: list[str] = field(default_factory=list)
     seconds: float = 0.0
     error: str | None = None
+    mode: str = "full"  # full, incremental, or unchanged (an incremental run that found nothing new)
+    incremental: dict[str, int] = field(default_factory=dict)  # incremental_input, merged_output, new_valid, updated, unchanged
+    watermark: str | None = None  # newest updated_at in the processed output
+    last_batch: str | None = None  # newest raw batch read ("ingest_date=…/batch_id=…")
+    rows_read: int = 0  # rows this run read from raw (after the watermark filter)
 
 
 def batch_id_of(folder: Path) -> str:
@@ -147,9 +158,17 @@ class BaseCleaner:
     def output_name(self) -> str:
         return f"{self.dataset}.{self.output_format}"
 
-    def inputs(self, input_dir: Path) -> list[InputFile]:
+    def inputs(self, input_dir: Path, after: str | None = None) -> list[InputFile]:
+        """The raw files to read. after: only the dataset's own batches landed after that one (incremental)."""
         files: list[InputFile] = []
         rank = 1
+        if after is not None:
+            batches = sorted(input_dir.glob(f"{self.dataset}/ingest_date=*/batch_id=*"), key=batch_key)
+            for folder in batches:
+                if batch_key(folder) > batch_key(after) and (folder / self.entry.file).is_file():
+                    files.append(InputFile(folder / self.entry.file, self.entry, batch_id_of(folder), rank))
+                    rank += 1
+            return files
         for name in self.extra_inputs:  # read first, ranked lowest: on a tie the dataset's own file wins
             entry = self.catalog.dataset(name)
             batch = latest_batch(input_dir / name)
@@ -450,21 +469,60 @@ class BaseCleaner:
         if old.exists():
             shutil.rmtree(old)
 
-    def run(self, spark: SparkSession, input_dir: Path, output_dir: Path, reject_dir: Path, run_id: str) -> CleanResult:
+    def existing_build(self, output_dir: Path) -> Path | None:
+        build = storage.current_build(output_dir / self.dataset)
+        return build if build is not None and storage.read_manifest(build).get("format") == "parquet" else None
+
+    def read_existing(self, spark: SparkSession, build: Path, columns: list[str]) -> DataFrame:
+        """The current processed build, in the columns a cleaned batch has (partition and batch columns dropped)."""
+        return spark.read.parquet(str(build)).select(*columns)
+
+    def merge(self, batch: DataFrame, existing: DataFrame) -> DataFrame:
+        """existing + batch, one row per business key: the later updated_at wins; on a tie the existing row stays.
+        Adds _new (the row came from the batch) and _existed (the key was already processed)."""
+        key = self.entry.business_key
+        both = existing.withColumn("_new", F.lit(False)).unionByName(batch.withColumn("_new", F.lit(True)))
+        order = Window.partitionBy(*key).orderBy(F.col("updated_at").desc_nulls_last(), F.col("_new").asc())
+        return (both.withColumn("_existed", F.max((~F.col("_new")).cast("int")).over(Window.partitionBy(*key)) == 1)
+                .withColumn("_n", F.row_number().over(order)).where(F.col("_n") == 1).drop("_n"))
+
+    def run(self, spark: SparkSession, input_dir: Path, output_dir: Path, reject_dir: Path, run_id: str,
+            since: Watermark | None = None) -> CleanResult:
+        """Clean the dataset. since: its watermark, for an incremental run (None: a full run)."""
         started, started_at = time.monotonic(), datetime.now(UTC)
         result = CleanResult(self.dataset, run_id)
-        files = self.inputs(input_dir)
+        build = self.existing_build(output_dir) if since is not None else None
+        incremental = since is not None and since.last_batch is not None and build is not None
+        if since is not None and not incremental:
+            self.notes.append("incremental run without a processed build or watermark batch: full load")
+        files = self.inputs(input_dir, since.last_batch if incremental and since else None)
+        if incremental and since is not None and not files:
+            rows = int(storage.read_manifest(build).get("rows", 0)) if build else 0
+            result.status, result.mode = "UNCHANGED", "unchanged"
+            result.incremental = {"incremental_input": 0, "merged_output": rows, "new_valid": 0, "updated": 0, "unchanged": rows}
+            result.watermark, result.last_batch = since.last_watermark, since.last_batch
+            result.notes = [f"no raw batch after {since.last_batch}"]
+            result.seconds = time.monotonic() - started
+            return result
         if not files:
             result.status, result.notes = "SKIPPED", [f"no {self.dataset} batch in {input_dir}"]
             return result
+        result.mode = "incremental" if incremental else "full"
+        newest = max((f.path.parent for f in files if f.entry.name == self.dataset), key=batch_key)
+        result.last_batch = relative_batch(newest)
         partition = f"batch_id={files[-1].batch_id}"  # the newest input batch: the same input, the same partition
         staged: storage.Staged | None = None
         rej_staging = reject_dir / self.dataset / f"_staging-{run_id}"
         classified: DataFrame | None = None
         final_valid: DataFrame | None = None
+        classified_merge: DataFrame | None = None  # the merged rows, persisted while they are counted and written
         try:
-            # 1. Read raw data
-            raw = self.prepare(spark, self.read(spark, input_dir, files), input_dir)
+            # 1. Read raw data (incremental: only rows changed after the watermark; unreadable timestamps stay, to be rejected)
+            raw = self.read(spark, input_dir, files)
+            if incremental and since is not None and since.last_watermark:
+                stamp = self.typed("updated_at")
+                raw = raw.where(stamp.isNull() | (stamp > F.to_timestamp(F.lit(since.last_watermark), TIMESTAMP_FORMAT)))
+            raw = self.prepare(spark, raw, input_dir)
             # 2. Apply the rules: (valid, rejected)
             classified = self.classify(raw).persist(StorageLevel.MEMORY_AND_DISK)
             input_count = classified.count()
@@ -472,9 +530,30 @@ class BaseCleaner:
             valid_count = valid.count()
             # 3. Deduplicate by business key
             deduped = self.deduplicate(valid)
-            final_valid = (deduped.drop("_source_file", "_source_row", "_rank").withColumn("run_id", F.lit(run_id))
-                           .persist(StorageLevel.MEMORY_AND_DISK))
-            duplicates = valid_count - final_valid.count()
+            batch_valid = deduped.drop("_source_file", "_source_row", "_rank").withColumn("run_id", F.lit(run_id))
+            expected_rows: int | None = None
+            if incremental and build is not None:
+                # 3b. Merge into what is already processed: existing + new, latest updated_at per key
+                batch_valid = batch_valid.persist(StorageLevel.MEMORY_AND_DISK)
+                batch_count = batch_valid.count()
+                existing = self.read_existing(spark, build, batch_valid.columns)
+                merged = self.merge(batch_valid, existing).persist(StorageLevel.MEMORY_AND_DISK)
+                counts = {(r["_new"], r["_existed"]): r["count"] for r in merged.groupBy("_new", "_existed").count().collect()}
+                new_valid, updated = counts.get((True, False), 0), counts.get((True, True), 0)
+                unchanged = counts.get((False, True), 0)
+                expected_rows = new_valid + updated + unchanged
+                result.incremental = {"incremental_input": input_count, "merged_output": expected_rows, "new_valid": new_valid,
+                                      "updated": updated, "unchanged": unchanged}
+                final_valid = merged.drop("_new", "_existed")
+                batch_valid.unpersist()
+                classified_merge = merged
+            else:
+                final_valid = batch_valid.persist(StorageLevel.MEMORY_AND_DISK)
+                batch_count = final_valid.count()
+            duplicates = valid_count - batch_count
+            result.rows_read = input_count
+            newest_update = final_valid.agg(F.max("updated_at")).first()
+            result.watermark = format_ts(newest_update[0] if newest_update else None)
             # 4 and 5. Write valid rows to processed/, rejected rows to rejected/ (staging first)
             rej_staging.mkdir(parents=True, exist_ok=True)
             # Sorted, so the same input always gives the same rows in the same order
@@ -482,8 +561,11 @@ class BaseCleaner:
             staged = storage.stage(self.for_storage(final_valid, batch_id), output_dir / self.dataset, batch_id, run_id,
                                    self.entry.partition_by, sort=self.entry.business_key)
             reject_file = self.write(rejected.orderBy("source_file", "source_row"), rej_staging, self.output_name)
-            # 6. Reconcile, with the counts read back from the files
-            reconciliation = Reconciliation(self.dataset, input_count, self.count_rows(staged.staging),
+            # 6. Reconcile, with the counts read back from the files (incremental: the batch, and the merged total)
+            written = self.count_rows(staged.staging)
+            if expected_rows is not None and written != expected_rows:
+                raise ReconciliationError(f"{self.dataset}: merged output has {written:,} rows, expected {expected_rows:,}")
+            reconciliation = Reconciliation(self.dataset, input_count, batch_count if expected_rows is not None else written,
                                             self.count_rows(reject_file), duplicates).check()
             result.rule_counts = {row["rule_id"]: row["count"] for row in
                                   classified.where(F.col("_reject").isNotNull()).groupBy("_reject.rule_id").count().collect()}
@@ -493,6 +575,8 @@ class BaseCleaner:
             result.notes = self.notes
             manifest = {
                 "job_name": f"clean_{self.dataset}", "run_id": run_id, "dataset": self.dataset, "partition": partition,
+                "mode": result.mode, "incremental": result.incremental, "watermark": result.watermark,
+                "last_batch": result.last_batch,
                 "inputs": result.inputs, "reconciliation": reconciliation.as_dict(),
                 "rule_counts": dict(sorted(result.rule_counts.items())),
                 "amount_recalculated": result.recalculated, "notes": self.notes,
@@ -510,7 +594,7 @@ class BaseCleaner:
         except Exception as error:  # one dataset failing must not stop the others
             result.status, result.error = "FAILED", f"{error.__class__.__name__}: {error}"
         finally:
-            for frame in (classified, final_valid):
+            for frame in (classified, final_valid, classified_merge):
                 if frame is not None:
                     frame.unpersist()
             storage.discard(staged)  # a failed run leaves nothing half-written

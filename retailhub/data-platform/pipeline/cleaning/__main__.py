@@ -22,18 +22,25 @@ from pipeline.common.logging_utils import JobLogger, new_run_id, record_run
 from pipeline.common.reconciliation import render_summary
 from pipeline.common.report import duration
 from pipeline.common.spark import get_spark
+from pipeline.incremental.watermark import Watermark
 
 JOB = "cleaning"
 
 
-def run(input_dir: Path, output_dir: Path, reject_dir: Path, names: list[str], log: JobLogger) -> list[CleanResult]:
+def run(input_dir: Path, output_dir: Path, reject_dir: Path, names: list[str], log: JobLogger,
+        since: dict[str, Watermark] | None = None) -> list[CleanResult]:
+    """since: per dataset, the watermark of an incremental run (a dataset without one gets a full load)."""
     spark = get_spark()
     results = []
     for name in names:
         cleaner = CLEANERS[name](log=log)
-        log.info("Cleaning started", dataset=name, input_dir=str(input_dir))
-        result = cleaner.run(spark, input_dir, output_dir, reject_dir, log.run_id)
-        if result.status == "FAILED":
+        mark = (since or {}).get(name)
+        log.info("Cleaning started", dataset=name, input_dir=str(input_dir), mode="incremental" if mark else "full",
+                 watermark=mark.last_watermark if mark else None)
+        result = cleaner.run(spark, input_dir, output_dir, reject_dir, log.run_id, since=mark)
+        if result.status == "UNCHANGED":
+            log.info("Nothing new since the watermark", dataset=name, incremental_input=0, watermark=result.watermark)
+        elif result.status == "FAILED":
             log.error(f"Cleaning failed: {result.error}", dataset=name)
         elif result.status == "SKIPPED":
             log.warning("Nothing to clean: " + "; ".join(result.notes), dataset=name)
@@ -43,6 +50,8 @@ def run(input_dir: Path, output_dir: Path, reject_dir: Path, names: list[str], l
             log.info("Cleaned", dataset=name, input_rows=r.input_rows, valid_rows=r.valid_rows, rejected_rows=r.rejected_rows,
                      duplicates_removed=r.duplicates_removed, amount_recalculated=result.recalculated, rule_counts=result.rule_counts,
                      partition=result.partition, duration_seconds=round(result.seconds, 2))
+            if result.incremental:
+                log.info("Merged into processed", dataset=name, **result.incremental)
             for note in result.notes:
                 log.warning(note, dataset=name)
         results.append(result)
@@ -58,6 +67,10 @@ def render(results: list[CleanResult]) -> str:
             if result.recalculated:
                 extra.append(f"  amounts recalculated (R09): {result.recalculated:,}")
             extra += [f"  note: {note}" for note in result.notes]
+            if result.incremental:
+                i = result.incremental
+                extra.append(f"  incremental: {i['incremental_input']:,} read, {i['new_valid']:,} new, {i['updated']:,} updated, "
+                             f"{i['unchanged']:,} unchanged → {i['merged_output']:,} rows")
             extra.append(f"  partition: {result.partition} ({duration(result.seconds)})")
             parts.append(result.reconciliation.render() + "\n" + "\n".join(extra))
         else:
