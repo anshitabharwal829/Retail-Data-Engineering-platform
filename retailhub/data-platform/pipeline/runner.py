@@ -1,0 +1,362 @@
+"""The pipeline after ingestion, with monitoring: clean → join → aggregate, quality checks after each (phases B7, B10).
+
+    run_pipeline(raw_dir, lake_dir)                          # every stage
+    run_pipeline(raw_dir, lake_dir, from_stage="transformation")   # skip cleaning: use processed/ as it is
+
+One run_id for the whole run. Every job logs JSON lines to the console and to
+<lake>/logs/<run_id>.jsonl (full tracebacks in the file only). At the end, one audit record is
+appended to <lake>/logs/audit.jsonl and the same record is written to <lake>/logs/latest_run.json.
+
+    stage            jobs                                   then
+    cleaning         clean_<dataset> × 6                    quality checks "cleaning"
+    transformation   join + star schema                     quality checks "transformation"
+    aggregation      sales, payments, inventory             quality checks "aggregation"
+    quality          (no job: every check, on the lake as it is; for --from quality)
+
+A job that fails with a transient error (out of memory, an I/O error) is tried once more after
+retry_delay seconds. Any other failure, a second failure, or a failed error-severity check stops
+the run: the later stages do not run, and what earlier stages published stays (a rerun can start
+from the failed stage). Warning-severity checks are recorded and the run goes on.
+"""
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from pipeline.aggregation import inventory_analysis, payment_analysis, sales_aggregation
+from pipeline.cleaning import CLEANERS
+from pipeline.cleaning.__main__ import render as render_cleaning
+from pipeline.cleaning.__main__ import run as clean
+from pipeline.common.gold import GoldError, GoldResult, read_gold
+from pipeline.common.landing import iso, write_json_atomic
+from pipeline.common.logging_utils import JobLogger, new_run_id
+from pipeline.common.retry import call_with_retry
+from pipeline.common.spark import get_spark
+from pipeline.quality.data_quality import CheckResult, failed_errors, run_checks
+from pipeline.quality.data_quality import render as render_checks
+from pipeline.transformation import join_retail_data, star_schema
+from pipeline.transformation.__main__ import render as render_gold
+
+STAGES = ("cleaning", "transformation", "aggregation", "quality")
+AGGREGATIONS = {"sales": sales_aggregation, "payments": payment_analysis, "inventory": inventory_analysis}
+RETRY_DELAY = 5.0
+TRANSIENT_MARKERS = ("OutOfMemoryError", "java.io.IOException", "Too many open files", "Connection reset", "Broken pipe",
+                     "MemoryError", "TimeoutError", "ConnectionError")
+PERMANENT_OS_ERRORS = (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError)
+
+
+class JobFailed(Exception):
+    """A job failed; says which, on which dataset, and whether it is worth another try."""
+
+    def __init__(self, stage: str, job: str, dataset: str | None, message: str, transient: bool = False) -> None:
+        super().__init__(message)
+        self.stage, self.job, self.dataset, self.message, self.transient = stage, job, dataset, message, transient
+
+    def describe(self) -> str:
+        where = f" on dataset {self.dataset}" if self.dataset else ""
+        return f"{self.stage} failed in job {self.job}{where}: {self.message}"
+
+
+def error_text(error: BaseException) -> str:
+    java = getattr(error, "java_exception", None)
+    return str(java.toString()) if java is not None else str(error)
+
+
+def short_error(error: BaseException) -> str:
+    """One line a person can read: the Java exception behind a Py4J error, never a stack trace."""
+    text = [line.strip() for line in error_text(error).splitlines() if line.strip()]
+    first = text[0] if text else ""
+    if first.startswith("An error occurred while calling"):  # Py4J: the Java exception is the next line, ": java.lang..."
+        first = next((line.lstrip(": ") for line in text[1:] if line.startswith(":")), first)
+    return f"{type(error).__name__}: {first}"[:500] if first else type(error).__name__
+
+
+def is_transient(error: BaseException | str) -> bool:
+    """Worth one more try: memory, I/O and connection trouble, not wrong data or a bug."""
+    if isinstance(error, JobFailed):
+        return error.transient
+    if isinstance(error, GoldError):
+        return False
+    if isinstance(error, BaseException):
+        if isinstance(error, MemoryError | TimeoutError | ConnectionError):
+            return True
+        if isinstance(error, OSError):
+            return not isinstance(error, PERMANENT_OS_ERRORS)
+        error = error_text(error)  # all of it: a Py4J error names the Java exception on its second line
+    return any(marker in error for marker in TRANSIENT_MARKERS)
+
+
+@dataclass
+class StageRecord:
+    stage: str
+    status: str = "SUCCESS"
+    datasets: dict[str, dict[str, Any]] = field(default_factory=dict)
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    attempts: dict[str, int] = field(default_factory=dict)
+    duration_seconds: float = 0.0
+
+
+@dataclass
+class RunReport:
+    run_id: str
+    started_at: str
+    from_stage: str
+    raw_dir: str
+    lake_dir: str
+    log_file: str
+    audit_file: str
+    finished_at: str = ""
+    duration_seconds: float = 0.0
+    status: str = "SUCCESS"
+    stages: list[StageRecord] = field(default_factory=list)
+    error: str | None = None
+    failed_stage: str | None = None
+    failed_job: str | None = None
+    failed_dataset: str | None = None
+    total_revenue: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @property
+    def checks(self) -> list[dict[str, Any]]:
+        return [c for s in self.stages for c in s.checks]
+
+
+class Run:
+    def __init__(self, raw_dir: Path, lake_dir: Path, run_id: str, retry_delay: float, sleep: Callable[[float], None],
+                 out: Callable[[str], None]) -> None:
+        self.raw_dir, self.lake_dir, self.run_id = raw_dir, lake_dir, run_id
+        self.processed, self.rejected, self.analytics = lake_dir / "processed", lake_dir / "rejected", lake_dir / "analytics"
+        self.log_dir = lake_dir / "logs"
+        self.log_file = self.log_dir / f"{run_id}.jsonl"
+        self.retry_delay, self.sleep, self.out = retry_delay, sleep, out
+        self.loggers: dict[str, JobLogger] = {}
+
+    def logger(self, job: str) -> JobLogger:
+        if job not in self.loggers:
+            self.loggers[job] = JobLogger(job, run_id=self.run_id, log_file=self.log_file)
+        return self.loggers[job]
+
+    def close(self) -> None:
+        for log in self.loggers.values():
+            log.close()
+
+    def attempt[T](self, record: StageRecord, job: str, dataset: str | None, fn: Callable[[], T]) -> T:
+        """Run one job; once more after retry_delay if it failed for a transient reason."""
+        log = self.logger(job)
+        tries = 0
+
+        def once() -> T:
+            nonlocal tries
+            tries += 1
+            try:
+                return fn()
+            except JobFailed:
+                raise
+            except Exception as error:
+                log.error(f"{job} failed: {short_error(error)}", dataset=dataset, exc_info=True)
+                raise JobFailed(record.stage, job, getattr(error, "dataset", None) or dataset, short_error(error),
+                                is_transient(error)) from error
+
+        def on_retry(n: int, delay: float, error: BaseException) -> None:
+            log.warning(f"{job} failed with a transient error; retrying in {delay:g} s", dataset=dataset, attempt=n + 1, error=str(error))
+            self.out(f"  {job}: transient error, retrying in {delay:g} s: {error}")
+
+        try:
+            return call_with_retry(once, retries=1, base_delay=self.retry_delay, transient=is_transient, on_retry=on_retry,
+                                   sleep=self.sleep)
+        finally:
+            record.attempts[job] = tries
+
+    # ── stages ──────────────────────────────────────────────────────────────────────────────
+
+    def cleaning(self, record: StageRecord) -> None:
+        results = []
+        for name in CLEANERS:
+            job = f"clean_{name}"
+            log = self.logger(job)
+
+            def one(name: str = name, log: JobLogger = log, job: str = job) -> Any:
+                started = time.monotonic()
+                [result] = clean(self.raw_dir, self.processed, self.rejected, [name], log)
+                if result.status == "FAILED":
+                    raise JobFailed("cleaning", job, name, str(result.error), is_transient(str(result.error)))
+                r = result.reconciliation
+                if r is not None:
+                    log.info("Cleaning completed", dataset=name, input_count=r.input_rows, valid_count=r.valid_rows,
+                             rejected_count=r.rejected_rows, duplicate_count=r.duplicates_removed,
+                             duration_seconds=round(time.monotonic() - started, 2))
+                return result
+
+            result = self.attempt(record, job, name, one)
+            results.append(result)
+            r = result.reconciliation
+            record.datasets[name] = ({"input": r.input_rows, "valid": r.valid_rows, "rejected": r.rejected_rows,
+                                      "duplicates": r.duplicates_removed} if r else {"status": result.status, "notes": result.notes})
+        self.out(render_cleaning(results))
+
+    def transformation(self, record: StageRecord) -> None:
+        log = self.logger("transformation")
+
+        def build() -> list[GoldResult]:
+            spark = get_spark()
+            started = time.monotonic()
+            results, inputs = join_retail_data.run(spark, self.processed, self.analytics, self.run_id, log)
+            enriched = read_gold(spark, self.analytics, "enriched_orders")
+            results += star_schema.run(spark, self.analytics, inputs, enriched, self.run_id, log)
+            log.info("Transformation completed", dataset="enriched_orders", input_count=results[0].metrics.get("input"),
+                     output_count=results[0].rows, duration_seconds=round(time.monotonic() - started, 2))
+            return results
+
+        results = self.attempt(record, "transformation", None, build)
+        for r in results:
+            if r.name == "enriched_orders":
+                m = r.metrics
+                record.datasets[r.name] = {"input": m.get("input"), "output": r.rows,
+                                           "orphans": m.get("orphan_customer_lines", 0) + m.get("orphan_product_lines", 0)}
+            else:
+                record.datasets[r.name] = {"output": r.rows}
+        self.out(render_gold("Join and Star Schema Summary (B6)", results))
+
+    def aggregation(self, record: StageRecord) -> None:
+        results: list[GoldResult] = []
+        for name, module in AGGREGATIONS.items():
+            job = f"{name}_aggregation"
+            log = self.logger(job)
+            source = self.analytics if name == "sales" else self.processed
+
+            def one(module: Any = module, log: JobLogger = log, source: Path = source) -> list[GoldResult]:
+                return list(module.run(get_spark(), source, self.analytics, self.run_id, log))
+
+            produced = self.attempt(record, job, None, one)
+            for r in produced:
+                log.info("Aggregation completed", dataset=r.name, input_count=sum(r.input_rows.values()), output_count=r.rows)
+                record.datasets[r.name] = {"output": r.rows}
+            results += produced
+        self.out(render_gold("Aggregation Summary (B7)", results))
+
+    def quality(self, record: StageRecord, stage: str | None) -> list[CheckResult]:
+        log = self.logger("data_quality")
+        results = run_checks(stage, self.lake_dir)
+        for r in results:
+            level = "INFO" if r.passed else ("ERROR" if r.severity == "error" else "WARNING")
+            log.log(level, f"Check {'passed' if r.passed else 'failed'}: {r.name}", dataset=r.stage, check=r.name,
+                    severity=r.severity, passed=r.passed, detail=r.message, details=r.details)
+        record.checks += [r.as_dict() for r in results]
+        self.out(f"\nQuality checks ({stage or 'all stages'}):\n{render_checks(results)}")
+        errors = failed_errors(results)
+        if errors:
+            names = ", ".join(r.name for r in errors)
+            raise JobFailed(record.stage, "data_quality", None, f"{len(errors)} error-severity check(s) failed: {names} "
+                            f"({errors[0].message})")
+        return results
+
+
+def revenue(lake_dir: Path) -> str | None:
+    from pipeline.query.duckdb_engine import DuckDBEngine  # only once the aggregates exist
+
+    engine = DuckDBEngine(lake_dir)
+    try:
+        if not any(t.name == "daily_sales" for t in engine.tables):
+            return None
+        value = engine.conn.execute("SELECT sum(total_revenue) FROM daily_sales").fetchone()
+        return str(value[0]) if value and value[0] is not None else None
+    finally:
+        engine.close()
+
+
+def append_audit(report: RunReport) -> None:
+    log_dir = Path(report.audit_file).parent
+    log_dir.mkdir(parents=True, exist_ok=True)
+    record = report.as_dict()
+    with Path(report.audit_file).open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, default=str, ensure_ascii=False) + "\n")
+    write_json_atomic(log_dir / "latest_run.json", record)
+
+
+def run_pipeline(raw_dir: Path, lake_dir: Path, from_stage: str = "cleaning", run_id: str | None = None,
+                 retry_delay: float = RETRY_DELAY, sleep: Callable[[float], None] = time.sleep,
+                 out: Callable[[str], None] = print) -> RunReport:
+    if from_stage not in STAGES:
+        raise ValueError(f"--from must be one of {', '.join(STAGES)}")
+    started, clock = datetime.now(UTC), time.monotonic()
+    run_id = run_id or new_run_id(started)
+    run = Run(raw_dir, lake_dir, run_id, retry_delay, sleep, out)
+    report = RunReport(run_id, iso(started), from_stage, str(raw_dir), str(lake_dir), str(run.log_file), str(run.log_dir / "audit.jsonl"))
+    pipeline_log = run.logger("pipeline")
+    pipeline_log.info("Pipeline started", from_stage=from_stage, raw_dir=str(raw_dir), lake_dir=str(lake_dir))
+    todo = ["quality"] if from_stage == "quality" else list(STAGES[STAGES.index(from_stage):STAGES.index("quality")])
+    try:
+        for stage in todo:
+            record = StageRecord(stage)
+            report.stages.append(record)
+            stage_clock = time.monotonic()
+            out(f"\n=== {stage} ===\n")
+            pipeline_log.info("Stage started", stage=stage)
+            try:
+                if stage == "quality":
+                    run.quality(record, None)
+                else:
+                    getattr(run, stage)(record)
+                    run.quality(record, stage)
+            except JobFailed:
+                record.status = "FAILED"
+                raise
+            finally:
+                record.duration_seconds = round(time.monotonic() - stage_clock, 2)
+            pipeline_log.info("Stage completed", stage=stage, duration_seconds=record.duration_seconds)
+        report.total_revenue = revenue(lake_dir)
+    except JobFailed as failure:
+        report.status, report.error = "FAILED", failure.describe()
+        report.failed_stage, report.failed_job, report.failed_dataset = failure.stage, failure.job, failure.dataset
+        pipeline_log.error(f"Pipeline failed: {failure.describe()}", dataset=failure.dataset, stage=failure.stage, job_failed=failure.job)
+    except Exception as error:  # a bug in the runner itself: still record the run
+        report.status, report.error = "FAILED", f"pipeline error: {short_error(error)}"
+        pipeline_log.error(report.error, exc_info=True)
+    finally:
+        finished = datetime.now(UTC)
+        report.finished_at, report.duration_seconds = iso(finished), round(time.monotonic() - clock, 2)
+        pipeline_log.info("Pipeline finished", status=report.status, duration_seconds=report.duration_seconds, error=report.error)
+        append_audit(report)
+        run.close()
+    return report
+
+
+def summary(report: RunReport) -> str:
+    """The run at a glance (the console's last lines)."""
+    by_stage = {s.stage: s for s in report.stages}
+    rule = "═" * 63
+    title = "Pipeline Run Complete" if report.status == "SUCCESS" else "Pipeline Run FAILED"
+    lines = [rule, f"  {title} — {report.run_id}", rule,
+             f"  Duration:    {report.duration_seconds:,.0f} seconds", f"  Status:      {report.status}", ""]
+    if "cleaning" in by_stage:
+        sets = [d for d in by_stage["cleaning"].datasets.values() if "input" in d]
+        lines.append(f"  Cleaning:    {len(sets)} datasets, {sum(d['rejected'] for d in sets):,} rejected, "
+                     f"{sum(d['duplicates'] for d in sets):,} duplicates")
+    elif report.from_stage != "cleaning":
+        lines.append("  Cleaning:    skipped (--from " + report.from_stage + ")")
+    if "transformation" in by_stage and "enriched_orders" in by_stage["transformation"].datasets:
+        enriched = by_stage["transformation"].datasets["enriched_orders"]
+        lines.append(f"  Joins:       {enriched['output']:,} enriched orders, {enriched['orphans']:,} orphans")
+    if report.total_revenue is not None:
+        lines.append(f"  Aggregation: ₹{Decimal(report.total_revenue):,.2f} total revenue")
+    checks = report.checks
+    if checks:
+        passed = sum(c["passed"] for c in checks)
+        warnings = sum(not c["passed"] and c["severity"] == "warning" for c in checks)
+        errors = sum(not c["passed"] and c["severity"] == "error" for c in checks)
+        detail = ", ".join(x for x in (f"{warnings} warning{'s' * (warnings != 1)}" if warnings else "",
+                                       f"{errors} failed" if errors else "") if x)
+        lines.append(f"  Quality:     {passed}/{len(checks)} checks passed" + (f" ({detail})" if detail else ""))
+    if report.error:
+        lines += ["", f"  Error:       {report.error}"]
+        if report.failed_stage in STAGES[:3]:
+            lines.append(f"  Fix it, then: python -m pipeline --from {report.failed_stage} --lake-dir {report.lake_dir}")
+    lines += ["", f"  Logs:  {report.log_file}", f"  Audit: {report.audit_file}", rule]
+    return "\n".join(lines)

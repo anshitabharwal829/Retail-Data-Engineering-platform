@@ -120,3 +120,70 @@ def read_rows(path: Path) -> list[dict[str, Any]]:
         if path.suffix == ".csv":
             return list(csv.DictReader(handle))
         return [json.loads(line) for line in handle if line.strip()]
+
+
+def tiny_export(folder: Path) -> Path:
+    """Seven orders whose answers can be worked out by hand (phase B9's query tests). Amounts in ₹.
+
+        customers  1 Asha (Pune)   2 Ravi (Mumbai)   3 Meera (Delhi, never orders)
+        products   1 Tea (Beverages, 100)   2 Mug (Kitchen, 250)   3 Lamp (Home, 1000, never sold)
+        orders     1  Asha  5 Oct   Tea × 2 = 200 + Mug × 1 = 250   DELIVERED
+                   2  Ravi 10 Oct   Tea × 1 = 100                   SHIPPED
+                   3  Asha 20 Oct   Mug × 2 = 500                   CANCELLED
+                   4  Asha  2 Nov   Tea × 3 = 300                   PLACED
+                   5  Ravi 15 Nov   Mug × 1 = 250                   RETURNED
+                   6  Ravi 20 Nov   Tea × 1 = 100 + Mug × 1 = 250   DELIVERED
+                   7  Asha 31 Oct 19:00 UTC = 1 Nov 00:30 IST: Tea × 1 = 100   DELIVERED
+        revenue (R14): October 550, November 750, total 1,300; lost: cancelled 500, returned 250; all lines 2,050
+        payments   8 attempts, 2 FAILED (CARD on order 2, COD on order 3)
+        stock      Tea 0, Mug 10, Lamp 11
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = "%Y-%m-%dT%H:%M:%S.000000Z"
+
+    def at(month: int, day: int, hour: int = 6) -> str:
+        return datetime(2026, month, day, hour).strftime(stamp)
+
+    people = [(1, "Asha Rao", "Pune"), (2, "Ravi Iyer", "Mumbai"), (3, "Meera Das", "Delhi")]
+    write_csv(folder / "customers.csv", COLUMNS["customers"], [
+        {"customer_id": i, "customer_name": name, "email": f"person{i}@example.com", "phone": f"98{i:08d}", "city": city,
+         "state": "Maharashtra", "pincode": "411001", "role": "customer", "is_active": 1, "created_at": at(9, i), "updated_at": at(9, i)}
+        for i, name, city in people])
+    goods = [(1, "Tea", "Beverages", 100.0, 0), (2, "Mug", "Kitchen", 250.0, 10), (3, "Lamp", "Home", 1000.0, 11)]
+    catalogue = [{"product_id": i, "product_name": name, "slug": name.lower(), "sku": f"RH-{i:04d}", "brand": "Testco", "description": None,
+                  "category_id": i, "category_name": category, "parent_category_name": "Shop", "price": price, "sale_price": None,
+                  "sale_start": None, "sale_end": None, "active": True, "stock_quantity": stock, "variant_count": 1,
+                  "created_at": at(9, 1), "updated_at": at(9, 1)} for i, name, category, price, stock in goods]
+    (folder / "products.json").write_text(json.dumps(catalogue, indent=1) + "\n", encoding="utf-8")
+    write_csv(folder / "inventory.csv", COLUMNS["inventory"], [
+        {"product_id": i, "variant_id": i, "sku": f"RH-{i:04d}-01", "warehouse_id": "WH-001", "stock_quantity": stock,
+         "low_stock_threshold": 5, "is_active": 1, "updated_at": at(9, 2)} for i, _, _, _, stock in goods])
+    source = {"PLACED": "processing", "SHIPPED": "shipped", "DELIVERED": "delivered", "CANCELLED": "cancelled", "RETURNED": "refunded"}
+    orders = [(1, 1, at(10, 5), "DELIVERED", [(1, 2), (2, 1)]), (2, 2, at(10, 10), "SHIPPED", [(1, 1)]),
+              (3, 1, at(10, 20), "CANCELLED", [(2, 2)]), (4, 1, at(11, 2), "PLACED", [(1, 3)]),
+              (5, 2, at(11, 15), "RETURNED", [(2, 1)]), (6, 2, at(11, 20), "DELIVERED", [(1, 1), (2, 1)]),
+              (7, 1, at(10, 31, 19), "DELIVERED", [(1, 1)])]
+    price = {i: p for i, _, _, p, _ in goods}
+    lines = []
+    for order_id, customer, when, status, items in orders:
+        for line_no, (product, quantity) in enumerate(items, start=1):
+            lines.append({"order_id": order_id, "line_no": line_no, "order_number": f"RH-T-{order_id:04d}", "customer_id": customer,
+                          "product_id": product, "variant_id": product, "sku": f"RH-{product:04d}-01", "quantity": quantity,
+                          "unit_price": f"{price[product]:.2f}", "discount_per_unit": "0.00", "line_total": f"{price[product] * quantity:.2f}",
+                          "order_status": status, "source_status": source[status], "shipping_city": people[customer - 1][2],
+                          "order_timestamp": when, "updated_at": when})
+    write_csv(folder / "orders.csv", COLUMNS["orders"], lines)
+    attempts = [(1, "UPI", "SUCCESS", 450), (2, "CARD", "FAILED", 100), (2, "CARD", "SUCCESS", 100), (3, "COD", "FAILED", 500),
+                (4, "UPI", "PENDING", 300), (5, "UPI", "REFUNDED", 250), (6, "WALLET", "SUCCESS", 350), (7, "UPI", "SUCCESS", 100)]
+    when_of = {o[0]: o[2] for o in orders}
+    write_csv(folder / "payments.csv", COLUMNS["payments"], [
+        {"payment_id": f"PAY-{n:07d}", "order_id": order_id, "order_number": f"RH-T-{order_id:04d}", "payment_method": method,
+         "payment_status": status, "amount": f"{amount:.2f}", "currency": "INR", "payment_timestamp": when_of[order_id],
+         "updated_at": when_of[order_id]} for n, (order_id, method, status, amount) in enumerate(attempts, start=1)])
+    with (folder / "events.jsonl").open("w", encoding="utf-8") as handle:
+        for i in range(1, 4):
+            handle.write(json.dumps({"event_id": f"pv-{i}", "event_type": "page_view", "user_id": 1, "session_id": "sim-000001",
+                                     "product_id": None, "page_type": "home", "page_url": "/home", "search_query": None,
+                                     "results_count": None, "device_type": "mobile", "browser": "Chrome", "utm_source": None,
+                                     "duration_seconds": 5, "event_timestamp": at(10, i), "updated_at": at(10, i)}) + "\n")
+    return folder

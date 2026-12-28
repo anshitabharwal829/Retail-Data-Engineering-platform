@@ -91,6 +91,7 @@ def run(spark: SparkSession, processed_dir: Path, analytics_dir: Path, run_id: s
     results = [write_gold(enriched.withColumn("run_id", F.lit(run_id)), analytics_dir, "enriched_orders", orders.batch_id, run_id, JOB,
                           {k: inputs[k] for k in ("orders", "customers", "products")}, expected_rows=orders.rows, checks=checks,
                           catalog=catalog, sort=["order_id", "line_no"])]
+    results[0].metrics = {"input": orders.rows, "orphan_customer_lines": orphan_customers, "orphan_product_lines": orphan_products}
 
     payments = inputs["payments"]
     summary = build_order_payment_summary(payments.df).cache()

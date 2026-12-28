@@ -3,8 +3,10 @@
 import os
 import shutil
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -138,3 +140,31 @@ def spark() -> Iterator[Any]:
     session = get_spark("RetailHub-Tests", driver_memory="1g")
     yield session
     session.stop()
+
+
+@dataclass(frozen=True)
+class TinyLake:
+    lake: Path
+    report: Any  # the RunReport of the run that built it
+
+
+@pytest.fixture(scope="session")
+def tiny_lake(tmp_path_factory: pytest.TempPathFactory) -> TinyLake:
+    """lake_fixtures.tiny_export, ingested and run through the whole pipeline once (B9, B10).
+
+    Tests read it; a test that changes a lake copies it first (shutil.copytree).
+    """
+    from pipeline.ingestion.file_ingestion import ingest
+    from pipeline.runner import run_pipeline
+    from pipeline.tests.lake_fixtures import tiny_export
+
+    root = tmp_path_factory.mktemp("tiny")
+    lake = root / "data" / "lake"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DATA_DIR", str(root / "data"))
+        log = JobLogger("test", log_dir=root / "logs")
+        ingest(tiny_export(root / "exports"), lake / "raw", ["customers", "products", "orders", "payments", "inventory", "events"], log)
+        log.close()
+        report = run_pipeline(lake / "raw", lake, out=lambda _: None)
+    assert report.status == "SUCCESS", report.error
+    return TinyLake(lake, report)
