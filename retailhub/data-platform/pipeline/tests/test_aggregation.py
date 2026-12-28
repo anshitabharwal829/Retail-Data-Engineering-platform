@@ -152,8 +152,7 @@ def test_whole_pipeline_from_raw(spark: SparkSession, tmp_path: Path, log: JobLo
                    "star-schema/dim_date", "daily-sales", "monthly-sales", "product-performance", "customer-analysis",
                    "payment-analysis", "payment-method-summary", "inventory-status", "low-stock-alerts"):
         assert latest_partition(analytics / folder) is not None, folder
-    orders = sum(1 for _ in (latest_partition(lake / "processed/orders") or tmp_path).glob("orders.csv"))
-    assert orders == 1
+    assert list((lake / "processed/orders").glob("batch_id=*/*.snappy.parquet"))  # processed is Parquet too (B8)
     enriched = spark.read.parquet(str(latest_partition(analytics / "enriched-orders")))
     revenue = apply_revenue_filter(enriched).agg({"line_total": "sum"}).first()
     daily = spark.read.parquet(str(latest_partition(analytics / "daily-sales"))).agg({"total_revenue": "sum"}).first()

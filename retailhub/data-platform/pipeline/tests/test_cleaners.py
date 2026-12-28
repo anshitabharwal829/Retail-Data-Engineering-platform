@@ -98,7 +98,7 @@ def test_products(spark: SparkSession, tmp_path: Path) -> None:
     land(tmp_path / "raw", "products", "products.json", json.dumps(items))
     result, valid, rejected = run(spark, ProductsCleaner, tmp_path)
     assert [(r["product_id"], r["price"], r["product_name"], r["encoding_repaired"]) for r in valid] == [
-        (1, 90.0, "Product 1", False), (3, 100.0, "Yöga Mat", True)]  # ENC01 repaired
+        ("1", "90.00", "Product 1", "false"), ("3", "100.00", "Yöga Mat", "true")]  # ENC01 repaired; Parquet values read as text
     assert {row: r["rule_id"] for row, r in rejected.items()} == {1: "R04", 3: "R12", 4: "SCH01"}
     assert valid[0]["sale_end"] == "2027-03-01T00:00:00.000000Z"  # a sale may end in the future: not R07
 
@@ -213,7 +213,10 @@ def test_rerun_replaces_its_partition(spark: SparkSession, tmp_path: Path) -> No
 
     land(raw, "orders", "orders.csv", csv_text(COLUMNS["orders"], [order(1)]), batch="20261202T000000Z-bbbbbbbb")
     third, _, _ = run(spark, OrdersCleaner, tmp_path, "run-3")
-    assert sorted(p.name for p in (tmp_path / "processed" / "orders").iterdir()) == sorted([str(first.partition), str(third.partition)])
+    # processed/ keeps the current build only (it can be rebuilt from raw); rejected/ keeps one partition per input batch
+    assert [p.name for p in (tmp_path / "processed" / "orders").iterdir()] == [third.partition]
+    assert sorted(p.name for p in (tmp_path / "rejected" / "orders").iterdir()) == sorted([str(first.partition), str(third.partition)])
+    assert [p.name for p in (tmp_path / "processed").iterdir()] == ["orders"]  # no staging folder left behind
 
 
 def test_incremental_batches_are_merged(spark: SparkSession, tmp_path: Path) -> None:
@@ -238,7 +241,7 @@ def test_unbalanced_counts_fail_and_publish_nothing(spark: SparkSession, tmp_pat
     monkeypatch.setattr(CustomersCleaner, "count_rows", lambda self, path: 1 if "processed" in str(path) else 0)
     result = CustomersCleaner(now=NOW).run(spark, tmp_path / "raw", tmp_path / "processed", tmp_path / "rejected", "run-1")
     assert result.status == "FAILED" and "unaccounted" in str(result.error)
-    assert not list((tmp_path / "processed" / "customers").iterdir())  # no partition, no staging folder left
+    assert not list((tmp_path / "processed").iterdir())  # no build, no staging folder left
     assert not list((tmp_path / "rejected" / "customers").iterdir())
 
 

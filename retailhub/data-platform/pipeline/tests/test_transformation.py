@@ -1,5 +1,6 @@
 """B6: the join, the payment summary and the star schema."""
 
+import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -145,14 +146,17 @@ def test_write_gold_publishes_only_a_verified_count(spark: SparkSession, tmp_pat
     with pytest.raises(GoldError, match="wrote 5 rows, expected 6"):
         write_gold(tables["orders"], tmp_path, "enriched_orders", "B1", "run-1", "test", {"orders": source}, expected_rows=6)
     folder = tmp_path / "enriched-orders"
-    assert latest_partition(folder) is None and not list(folder.iterdir())  # no staging left behind
+    assert latest_partition(folder) is None and not list(tmp_path.iterdir())  # nothing published, no staging left behind
 
-    for run in ("run-1", "run-2"):  # rerun on the same input replaces the partition
+    for run in ("run-1", "run-2"):  # rerun on the same input replaces the build
         result = write_gold(tables["orders"], tmp_path, "enriched_orders", "B1", run, "test", {"orders": source}, expected_rows=5)
-    assert [p.name for p in folder.iterdir()] == ["batch_id=B1"] and result.rows == 5
-    files = sorted(p.name for p in result.path.iterdir())
-    assert files[0] == "_manifest.json" and all(f.endswith(".snappy.parquet") for f in files[1:])
-    assert spark.read.parquet(str(result.path)).count() == 5
+    # enriched-orders is partitioned by the IST month of order_timestamp; the batch is in the rows and the manifest
+    assert sorted(p.name for p in folder.iterdir()) == ["_manifest.json", "order_year=2026"] and result.rows == 5
+    assert [p.name for p in (folder / "order_year=2026").iterdir()] == ["order_month=12"]
+    assert all(f.name.endswith(".snappy.parquet") for f in (folder / "order_year=2026/order_month=12").iterdir())
+    assert json.loads((folder / "_manifest.json").read_text())["batch_id"] == "B1"
+    back = spark.read.parquet(str(result.path))
+    assert back.count() == 5 and {r["batch_id"] for r in back.select("batch_id").collect()} == {"B1"}
 
 
 def test_orphans_are_logged(spark: SparkSession, tmp_path: Path, tables: dict[str, DataFrame], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -171,4 +175,5 @@ def test_orphans_are_logged(spark: SparkSession, tmp_path: Path, tables: dict[st
     assert [r.rows for r in results] == [5, 0]
     assert warnings == ["1 order lines refer to 1 customer_ids not in processed customers: kept as Unknown",
                         "1 order lines refer to 1 product_ids not in processed products: kept as Unknown"]
-    assert (tmp_path / "analytics/enriched-orders/batch_id=B1/_manifest.json").exists()
+    assert (tmp_path / "analytics/enriched-orders/_manifest.json").exists()
+    assert (tmp_path / "analytics/order-payment-summary/batch_id=B1/_manifest.json").exists()

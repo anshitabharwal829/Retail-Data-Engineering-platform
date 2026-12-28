@@ -63,6 +63,8 @@ class DatasetEntry:
     locations: dict[str, str]
     optional_dataset: bool = False  # e.g. only data/dirty has it
     source: str = "export"  # export (a file from scripts.export_data) or api
+    partition_by: tuple[str, ...] = ()  # the processed Parquet's partition columns (B8); empty: one batch_id folder
+    partition_source: str | None = None  # the timestamp or date the partition columns are derived from
 
     @property
     def column_names(self) -> list[str]:
@@ -79,6 +81,8 @@ class AnalyticsEntry:
     built_from: tuple[str, ...]
     phase: str
     location: str
+    partition_by: tuple[str, ...] = ()
+    partition_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -165,9 +169,11 @@ def parse(data: dict[str, Any]) -> Catalog:
             business_key=tuple(item.get("business_key", [])), columns=_columns(name, columns_raw),
             foreign_keys=tuple(dict(fk) for fk in fks), locations=dict(item.get("locations", {})),
             optional_dataset=bool(item.get("optional_dataset", False)), source=item.get("source", "export"),
+            partition_by=tuple(item.get("partition_by", [])), partition_source=item.get("partition_source"),
         )
     analytics = {
-        name: AnalyticsEntry(name, item.get("description", ""), tuple(item.get("built_from", [])), item.get("phase", ""), item["location"])
+        name: AnalyticsEntry(name, item.get("description", ""), tuple(item.get("built_from", [])), item.get("phase", ""), item["location"],
+                             tuple(item.get("partition_by", [])), item.get("partition_source"))
         for name, item in data.get("analytics", {}).items()
     }
     catalog = Catalog(int(data.get("version", 1)), dict(layers), datasets, analytics)
@@ -188,9 +194,15 @@ def _check(catalog: Catalog) -> None:
             target = catalog.datasets.get(table)
             if target is None or column not in target.column_names:
                 raise CatalogError(f"{entry.name}.{fk['column']} references {fk['references']}, which is not in the catalog")
+        if entry.partition_source and entry.partition_source not in names:
+            raise CatalogError(f"{entry.name}: partition_source {entry.partition_source} is not a column")
         for layer, location in entry.locations.items():
             if layer not in LAYERS or not location.startswith(catalog.layers[layer] + "/"):
                 raise CatalogError(f"{entry.name}: the {layer} location {location} is not inside {catalog.layers.get(layer)}")
+    partitioned: list[DatasetEntry | AnalyticsEntry] = [*catalog.datasets.values(), *catalog.analytics.values()]
+    for part in partitioned:
+        if bad := [c for c in part.partition_by if not c.endswith(("year", "month"))]:
+            raise CatalogError(f"{part.name}: partition columns must be …year or …month: {', '.join(bad)}")
     for item in catalog.analytics.values():
         if not item.location.startswith(catalog.layers["analytics"] + "/"):
             raise CatalogError(f"{item.name}: location {item.location} is not inside the analytics layer")

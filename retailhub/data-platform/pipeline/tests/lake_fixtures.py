@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from pipeline.common import storage
 from scripts.export_data import COLUMNS
 
 TS = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -34,7 +35,9 @@ def write_csv(path: Path, columns: list[str], rows: list[dict[str, Any]]) -> Non
         writer.writerows(rows)
 
 
-def make_export(folder: Path, customers: int = 40, products: int = 30, orders: int = 160, events: int = 1000, seed: int = 1) -> Path:
+def make_export(folder: Path, customers: int = 40, products: int = 30, orders: int = 160, events: int = 1000, seed: int = 1,
+                order_spacing_minutes: int = 30) -> Path:
+    """A consistent export. Orders are order_spacing_minutes apart: the default puts them all in early September."""
     rng = random.Random(seed)
     folder.mkdir(parents=True, exist_ok=True)
     write_csv(folder / "customers.csv", COLUMNS["customers"], [
@@ -56,7 +59,7 @@ def make_export(folder: Path, customers: int = 40, products: int = 30, orders: i
     for order_id in range(1, orders + 1):
         customer = rng.randint(1, customers)
         status, source = rng.choice(STATUS)
-        placed = 60 + order_id * 30
+        placed = 60 + order_id * order_spacing_minutes
         total = 0
         for line_no in range(1, rng.randint(1, 3) + 1):
             product = rng.choice(catalogue)
@@ -110,7 +113,9 @@ def csv_text(columns: list[str], rows: list[dict[str, Any]]) -> str:
 
 
 def read_rows(path: Path) -> list[dict[str, Any]]:
-    """A processed or rejected file's rows: CSV as text, JSON lines as parsed."""
+    """A rejected file's rows (CSV as text, JSON lines as parsed), or a processed build's (Parquet, as text)."""
+    if path.is_dir():
+        return storage.read_rows(path)
     with path.open(encoding="utf-8", newline="") as handle:
         if path.suffix == ".csv":
             return list(csv.DictReader(handle))

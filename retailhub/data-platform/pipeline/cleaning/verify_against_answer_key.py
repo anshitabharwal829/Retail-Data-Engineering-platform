@@ -27,6 +27,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from pipeline.common import storage
 from pipeline.common.cleaning_rules import standardize_city
 from pipeline.common.lake import latest_batch
 from scripts.generate_dirty_data import accented
@@ -83,6 +84,9 @@ def latest_batch_folder(dataset_dir: Path) -> Path | None:
 
 
 def read_rows(path: Path) -> list[dict[str, Any]]:
+    """A rejected file (CSV or JSON lines), or a processed build (Parquet, values as the text they came as)."""
+    if path.is_dir():
+        return storage.read_rows(path)
     with path.open(encoding="utf-8", newline="") as handle:
         if path.suffix == ".csv":
             return list(csv.DictReader(handle))
@@ -102,7 +106,7 @@ def verify(answer_key: dict[str, Any], processed_dir: Path, reject_dir: Path) ->
         reject_file = newest_file(reject_dir, dataset)
         for row in read_rows(reject_file) if reject_file else []:
             rejected[(Path(row["source_file"]).name, int(row["source_row"]))] = row["rule_id"]
-        processed_file = newest_file(processed_dir, dataset)
+        processed_file = storage.current_build(processed_dir / dataset)
         by_key: dict[tuple[str, ...], list[dict[str, Any]]] = defaultdict(list)
         rows = read_rows(processed_file) if processed_file else []
         for row in rows:

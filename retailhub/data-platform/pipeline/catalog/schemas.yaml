@@ -153,6 +153,9 @@ datasets:
     file: events.jsonl
     format: jsonl
     business_key: [event_id]
+    # processed/events is partitioned by the event's IST month (B8): over a million rows
+    partition_by: [event_year, event_month]
+    partition_source: event_timestamp
     locations:
       raw: lake/raw/events/
       processed: lake/processed/events/
@@ -220,8 +223,9 @@ datasets:
       - {name: rating_average, type: decimal, nullable: true}
       - {name: rating_count, type: integer, nullable: false}
 
-# Gold datasets (phases B6 and B7), Parquet with Snappy, each in <location>/batch_id=<input batch>/.
-# Their columns are in docs/data-dictionary.md. B6 builds the first group from processed/; B7
+# Gold datasets (phases B6 and B7), Parquet with Snappy, their columns in docs/data-dictionary.md.
+# Without partition_by: <location>/batch_id=<input batch>/. With it (B8): <location>/<col>=<value>/…,
+# by the IST year and month of partition_source. B6 builds the first group from processed/; B7
 # aggregates them. Revenue in every aggregate follows R14 (pipeline/common/revenue.py).
 analytics:
   enriched_orders:
@@ -229,6 +233,8 @@ analytics:
     built_from: [orders, customers, products]
     phase: B6
     location: lake/analytics/enriched-orders/
+    partition_by: [order_year, order_month]
+    partition_source: order_timestamp
   order_payment_summary:
     description: One row per order, its payments summed up (payments are order grain, so they are not joined into order lines).
     built_from: [payments]
@@ -239,6 +245,8 @@ analytics:
     built_from: [enriched_orders, dim_customer, dim_product, dim_date]
     phase: B6
     location: lake/analytics/star-schema/fact_sales/
+    partition_by: [order_year, order_month]
+    partition_source: order_timestamp
   dim_customer:
     description: "Star schema dimension: one row per customer, plus the Unknown member (customer_key -1)."
     built_from: [customers]
@@ -259,11 +267,14 @@ analytics:
     built_from: [enriched_orders]
     phase: B7
     location: lake/analytics/daily-sales/
+    partition_by: [year, month]
+    partition_source: sale_date
   monthly_sales:
     description: The same per IST month, with growth against the previous month.
     built_from: [enriched_orders]
     phase: B7
     location: lake/analytics/monthly-sales/
+    partition_by: [sale_year]
   product_performance:
     description: Revenue (R14), units, orders and average price per product.
     built_from: [enriched_orders]
@@ -279,6 +290,8 @@ analytics:
     built_from: [payments]
     phase: B7
     location: lake/analytics/payment-analysis/
+    partition_by: [year, month]
+    partition_source: payment_date
   payment_method_summary:
     description: Payments per method over the whole period.
     built_from: [payments]

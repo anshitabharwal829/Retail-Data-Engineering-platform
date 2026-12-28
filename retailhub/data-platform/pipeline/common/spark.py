@@ -28,6 +28,9 @@ def get_spark(app_name: str = APP_NAME, driver_memory: str | None = None) -> Spa
         .config("spark.driver.bindAddress", "127.0.0.1")
         .config("spark.driver.host", "localhost")
         .config("spark.hadoop.mapreduce.fileoutputcommitter.marksuccessfuljobs", "false")  # no _SUCCESS files
+        # Standard Parquet timestamps (microseconds, UTC) instead of Spark's legacy INT96, so DuckDB and
+        # Athena read them as timestamps without any setting
+        .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
     )
     spark = builder.getOrCreate()
     spark.sparkContext.setLogLevel(os.environ.get("SPARK_LOG_LEVEL", "ERROR"))

@@ -11,11 +11,14 @@ skip reconciliation or write its output differently.
       │ cast to the catalog's types                                      reject_reason, source_file,
       │ R08: one row per business key, latest updated_at                 source_row, run_id, rejected_at
       ▼
-    processed/<dataset>/batch_id=B/<dataset>.csv|.jsonl   typed, cleaned, + run_id
+    processed/<dataset>/batch_id=B/part-….snappy.parquet       typed, cleaned, + run_id (Parquet from B8)
+    processed/events/event_year=…/event_month=…/part-….parquet  the one large dataset, partitioned by month
 
 Both outputs are written to a staging folder first, counted back from the files, reconciled
 (input = valid + rejected + duplicates), and only then moved into place. A rerun on the same
-input batch replaces that partition (lake rule 4); a newer input batch gets a partition of its own.
+input batch replaces that build (lake rule 4). processed/ keeps the current build of each dataset
+(pipeline/common/storage.py); rejected/ keeps a partition per input batch, as CSV or JSON lines
+that hold the raw values exactly as they came.
 """
 
 import csv
@@ -34,6 +37,7 @@ from pyspark.sql.types import BooleanType, DecimalType, LongType, StringType, St
 
 from pipeline.catalog import Catalog, DatasetEntry, load_catalog
 from pipeline.common import cleaning_rules as rules
+from pipeline.common import storage
 from pipeline.common.lake import latest_batch
 from pipeline.common.landing import iso, write_json_atomic
 from pipeline.common.logging_utils import JobLogger
@@ -420,8 +424,17 @@ class BaseCleaner:
         shutil.rmtree(spark_dir)
         return target
 
+    def for_storage(self, valid: DataFrame, batch_id: str) -> DataFrame:
+        """A partitioned dataset carries its batch_id in every row (there is no batch_id folder) and its partition columns."""
+        if not self.entry.partition_by:
+            return valid
+        return storage.with_partition_columns(valid.withColumn("batch_id", F.lit(batch_id)), self.entry.partition_by,
+                                              self.entry.partition_source)
+
     def count_rows(self, path: Path) -> int:
-        """Counted from the file itself, independently of Spark."""
+        """Counted from the files themselves, independently of Spark."""
+        if path.is_dir():
+            return storage.count_parquet(path)
         with path.open(encoding="utf-8", newline="") as handle:
             if self.output_format == "csv":
                 return max(sum(1 for _ in csv.reader(handle)) - 1, 0)
@@ -445,7 +458,7 @@ class BaseCleaner:
             result.status, result.notes = "SKIPPED", [f"no {self.dataset} batch in {input_dir}"]
             return result
         partition = f"batch_id={files[-1].batch_id}"  # the newest input batch: the same input, the same partition
-        out_staging = output_dir / self.dataset / f"_staging-{run_id}"
+        staged: storage.Staged | None = None
         rej_staging = reject_dir / self.dataset / f"_staging-{run_id}"
         classified: DataFrame | None = None
         final_valid: DataFrame | None = None
@@ -463,13 +476,14 @@ class BaseCleaner:
                            .persist(StorageLevel.MEMORY_AND_DISK))
             duplicates = valid_count - final_valid.count()
             # 4 and 5. Write valid rows to processed/, rejected rows to rejected/ (staging first)
-            for folder in (out_staging, rej_staging):
-                folder.mkdir(parents=True, exist_ok=True)
-            # Sorted, so the same input always gives byte-for-byte the same rows
-            output_file = self.write(final_valid.orderBy(*self.entry.business_key), out_staging, self.output_name)
+            rej_staging.mkdir(parents=True, exist_ok=True)
+            # Sorted, so the same input always gives the same rows in the same order
+            batch_id = files[-1].batch_id
+            staged = storage.stage(self.for_storage(final_valid, batch_id), output_dir / self.dataset, batch_id, run_id,
+                                   self.entry.partition_by, sort=self.entry.business_key)
             reject_file = self.write(rejected.orderBy("source_file", "source_row"), rej_staging, self.output_name)
             # 6. Reconcile, with the counts read back from the files
-            reconciliation = Reconciliation(self.dataset, input_count, self.count_rows(output_file),
+            reconciliation = Reconciliation(self.dataset, input_count, self.count_rows(staged.staging),
                                             self.count_rows(reject_file), duplicates).check()
             result.rule_counts = {row["rule_id"]: row["count"] for row in
                                   classified.where(F.col("_reject").isNotNull()).groupBy("_reject.rule_id").count().collect()}
@@ -484,16 +498,12 @@ class BaseCleaner:
                 "amount_recalculated": result.recalculated, "notes": self.notes,
                 "started_at": iso(started_at), "finished_at": iso(datetime.now(UTC)),
             }
-            write_json_atomic(out_staging / "_manifest.json", {**manifest, "layer": "processed", "file": self.output_name,
-                                                               "format": self.output_format, "rows": reconciliation.valid_rows,
-                                                               "columns": final_valid.columns})
             write_json_atomic(rej_staging / "_manifest.json", {**manifest, "layer": "rejected", "file": self.output_name,
                                                                "format": self.output_format, "rows": reconciliation.rejected_rows})
-            self.publish(out_staging, output_dir / self.dataset / partition)
+            result.output_file = storage.commit(staged, {**manifest, "layer": "processed", "columns": final_valid.columns})
             self.publish(rej_staging, reject_dir / self.dataset / partition)
             result.reconciliation = reconciliation
             result.partition = partition
-            result.output_file = output_dir / self.dataset / partition / self.output_name
             result.reject_file = reject_dir / self.dataset / partition / self.output_name
         except ReconciliationError as error:
             result.status, result.error = "FAILED", str(error)
@@ -503,9 +513,9 @@ class BaseCleaner:
             for frame in (classified, final_valid):
                 if frame is not None:
                     frame.unpersist()
-            for folder in (out_staging, rej_staging):
-                if folder.exists():
-                    shutil.rmtree(folder)  # a failed run leaves nothing half-written
+            storage.discard(staged)  # a failed run leaves nothing half-written
+            if rej_staging.exists():
+                shutil.rmtree(rej_staging)
             result.seconds = time.monotonic() - started
         return result
 

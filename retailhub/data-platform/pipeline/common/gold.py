@@ -1,17 +1,14 @@
 """Reading Silver and writing Gold: shared by the join (B6) and aggregation (B7) jobs.
 
-    processed/<dataset>/batch_id=B/<dataset>.csv|.jsonl  ──read_processed()──►  typed DataFrame
-    analytics/<name>/batch_id=B/part-….snappy.parquet    ◄──write_gold()────   DataFrame
+    processed/<dataset>/<current build>/…parquet   ──read_processed()──►  DataFrame
+    analytics/<name>/<current build>/…parquet      ◄──write_gold()────   DataFrame
 
-write_gold() follows the same lake rules as the cleaning jobs: it writes to a staging folder,
-counts the rows back from the Parquet files, fails (GoldError) if they are not what the job
-expected, and only then renames the folder into place, replacing an earlier run on the same input
-(rule 4). Every Gold partition is named after the batch it was built from and has a _manifest.json
-with the run_id (rule 3).
+Storage (Snappy Parquet, which datasets are partitioned by month, staging and publishing) is in
+pipeline/common/storage.py. write_gold() adds the checks: it counts the rows back from the
+Parquet files, fails (GoldError) if they are not what the job expected, and only then publishes,
+replacing an earlier build (rule 4). Every build has a _manifest.json with the run_id (rule 3).
 """
 
-import json
-import shutil
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,25 +16,16 @@ from typing import Any
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import (
-    BooleanType,
-    DataType,
-    DecimalType,
-    LongType,
-    StringType,
-    StructField,
-    StructType,
-    TimestampType,
-)
 
 from pipeline.catalog import Catalog, load_catalog
-from pipeline.common.landing import iso, write_json_atomic
+from pipeline.common import storage
+from pipeline.common.landing import iso
+from pipeline.common.storage import SHOP_TIME_ZONE, ist_date
+
+__all__ = ["SHOP_TIME_ZONE", "TIMESTAMP_FORMAT", "GoldError", "GoldResult", "Input", "ist_date", "read_gold", "read_processed",
+           "scalar", "write_gold"]
 
 TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'"
-SHOP_TIME_ZONE = "Asia/Kolkata"  # business dates (a sale's day, month) are Indian dates, not UTC ones
-CATALOG_TYPES: dict[str, DataType] = {"integer": LongType(), "decimal": DecimalType(12, 2), "boolean": BooleanType(),
-                                      "timestamp": TimestampType(), "string": StringType(), "object": StringType()}
-EXTRA_TYPES: dict[str, DataType] = {"amount_recalculated": BooleanType(), "encoding_repaired": BooleanType(), "run_id": StringType()}
 
 
 class GoldError(RuntimeError):
@@ -63,14 +51,9 @@ class GoldResult:
     checks: list[str] = field(default_factory=list)
 
 
-def ist_date(column: Column) -> Column:
-    """The Indian calendar date of a UTC timestamp."""
-    return F.to_date(F.from_utc_timestamp(column, SHOP_TIME_ZONE))
-
-
 def latest_partition(dataset_dir: Path) -> Path | None:
-    partitions = sorted(p for p in dataset_dir.glob("batch_id=*") if p.is_dir())
-    return partitions[-1] if partitions else None
+    """The current build of a dataset (kept under this name for the B6/B7 callers)."""
+    return storage.current_build(dataset_dir)
 
 
 def gold_folder(analytics_dir: Path, name: str, catalog: Catalog | None = None) -> Path:
@@ -80,71 +63,48 @@ def gold_folder(analytics_dir: Path, name: str, catalog: Catalog | None = None) 
     return analytics_dir / Path(location).relative_to(catalog.layers["analytics"])
 
 
+def read_build(spark: SparkSession, dataset_dir: Path, name: str, missing: str) -> Input:
+    build = storage.current_build(dataset_dir)
+    if build is None:
+        raise GoldError(f"no {name} in {dataset_dir} ({missing})")
+    manifest = storage.read_manifest(build)
+    if manifest.get("format") != "parquet":
+        raise GoldError(f"{name} in {build} is {manifest.get('format')}, not Parquet: run the earlier stage again")
+    return Input(name, spark.read.parquet(str(build)), manifest["batch_id"], int(manifest["rows"]), build)
+
+
 def read_processed(spark: SparkSession, processed_dir: Path, dataset: str, catalog: Catalog | None = None) -> Input:
-    """The newest processed partition of a dataset, read with the catalog's types."""
-    catalog = catalog or load_catalog()
-    entry = catalog.dataset(dataset)
-    partition = latest_partition(processed_dir / dataset)
-    if partition is None:
-        raise GoldError(f"no processed {dataset} in {processed_dir} (run the cleaning jobs first)")
-    manifest = json.loads((partition / "_manifest.json").read_text(encoding="utf-8"))
-    types = {c.name: CATALOG_TYPES[c.type] for c in entry.columns}
-    schema = StructType([StructField(name, types.get(name) or EXTRA_TYPES.get(name, StringType())) for name in manifest["columns"]])
-    path = partition / manifest["file"]
-    reader = spark.read.schema(schema).option("timestampFormat", TIMESTAMP_FORMAT).option("mode", "FAILFAST")
-    if manifest["format"] == "csv":
-        df = reader.option("header", True).option("multiLine", True).option("escape", '"').csv(str(path))
-    else:
-        df = reader.json(str(path))
-    return Input(dataset, df, partition.name.removeprefix("batch_id="), int(manifest["rows"]), path)
+    """The current processed build of a dataset (Parquet: the types come with the files)."""
+    return read_build(spark, processed_dir / dataset, dataset, "run the cleaning jobs first")
 
 
 def read_gold(spark: SparkSession, analytics_dir: Path, name: str, catalog: Catalog | None = None) -> Input:
-    folder = gold_folder(analytics_dir, name, catalog)
-    partition = latest_partition(folder)
-    if partition is None:
-        raise GoldError(f"no {name} in {folder} (run the earlier stage first)")
-    manifest = json.loads((partition / "_manifest.json").read_text(encoding="utf-8"))
-    return Input(name, spark.read.parquet(str(partition)), partition.name.removeprefix("batch_id="), int(manifest["rows"]), partition)
-
-
-def publish(staging: Path, final: Path) -> None:
-    old = final.with_name(f"_replaced-{staging.name}")
-    if final.exists():
-        final.rename(old)
-    staging.rename(final)
-    if old.exists():
-        shutil.rmtree(old)
+    return read_build(spark, gold_folder(analytics_dir, name, catalog), name, "run the earlier stage first")
 
 
 def write_gold(df: DataFrame, analytics_dir: Path, name: str, batch_id: str, run_id: str, job_name: str,
                inputs: dict[str, Input], expected_rows: int | None = None, checks: list[str] | None = None,
                catalog: Catalog | None = None, sort: list[str] | None = None) -> GoldResult:
     """Write one Gold dataset as Snappy Parquet; publish it only if its row count is as expected."""
+    catalog = catalog or load_catalog()
+    entry = catalog.analytics[name]
     started = datetime.now(UTC)
-    folder = gold_folder(analytics_dir, name, catalog)
-    folder.mkdir(parents=True, exist_ok=True)
-    staging = folder / f"_staging-{run_id}"
-    partition = f"batch_id={batch_id}"
+    if entry.partition_by:  # no batch_id folder: the batch goes in the rows, the partition columns are added
+        df = storage.with_partition_columns(df.withColumn("batch_id", F.lit(batch_id)), entry.partition_by, entry.partition_source)
+    staged = None
     try:
-        out = df.orderBy(*sort) if sort else df
-        out.coalesce(1).write.mode("overwrite").option("compression", "snappy").parquet(str(staging))
-        for crc in staging.glob(".*.crc"):
-            crc.unlink()
-        written = df.sparkSession.read.parquet(str(staging)).count()
-        if expected_rows is not None and written != expected_rows:
-            raise GoldError(f"{name}: wrote {written:,} rows, expected {expected_rows:,}")
-        write_json_atomic(staging / "_manifest.json", {
-            "job_name": job_name, "run_id": run_id, "dataset": name, "layer": "analytics", "partition": partition,
-            "format": "parquet", "compression": "snappy", "rows": written, "columns": df.columns,
+        staged = storage.stage(df, gold_folder(analytics_dir, name, catalog), batch_id, run_id, entry.partition_by, sort or [])
+        if expected_rows is not None and staged.rows != expected_rows:
+            raise GoldError(f"{name}: wrote {staged.rows:,} rows, expected {expected_rows:,}")
+        path = storage.commit(staged, {
+            "job_name": job_name, "run_id": run_id, "dataset": name, "layer": "analytics", "columns": df.columns,
             "inputs": {k: {"batch_id": v.batch_id, "rows": v.rows, "path": str(v.path)} for k, v in inputs.items()},
             "checks": checks or [], "started_at": iso(started), "finished_at": iso(datetime.now(UTC)),
         })
-        publish(staging, folder / partition)
     finally:
-        if staging.exists():
-            shutil.rmtree(staging)
-    return GoldResult(name, written, partition, folder / partition, {k: v.rows for k, v in inputs.items()}, list(checks or []))
+        storage.discard(staged)
+    partition = "/".join(f"{c}=*" for c in entry.partition_by) or f"batch_id={batch_id}"
+    return GoldResult(name, staged.rows, partition, path, {k: v.rows for k, v in inputs.items()}, list(checks or []))
 
 
 def scalar(df: DataFrame, expression: Column) -> Any:
