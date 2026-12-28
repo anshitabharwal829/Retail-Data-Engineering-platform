@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     abandoned_cart_sweep: bool = True  # tests turn the background sweep off
     # Proxies in front of the API that append to X-Forwarded-For (docker-compose: the Vite dev server)
     trusted_proxy_hops: int = 0
+    enable_hsts: bool = False  # turn on only when the site is served over HTTPS
 
     @property
     def database_url(self) -> URL:

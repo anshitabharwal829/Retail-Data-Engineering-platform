@@ -28,6 +28,7 @@ from app.routers import (
     users,
     wishlist,
 )
+from app.security_headers import add_security_headers
 from app.services import abandoned_carts
 from app.services.admin_catalog import AdminCatalogError
 from app.services.carts import CartError
@@ -50,6 +51,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="RetailHub API", version="0.1.0", lifespan=lifespan)
+add_security_headers(app)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(catalog.router)

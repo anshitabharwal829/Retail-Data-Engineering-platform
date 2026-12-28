@@ -56,6 +56,7 @@ services:
       COOKIE_SECURE: "false"
       DEV_MODE: "true"
       TRUSTED_PROXY_HOPS: "1"  # the Vite dev server forwards the browser's address
+      ENABLE_HSTS: ${ENABLE_HSTS:-false}
       SEED_PASSWORD: ${SEED_PASSWORD:-}
       SEED_DIR: /seed
       MEILI_URL: http://meilisearch:7700
