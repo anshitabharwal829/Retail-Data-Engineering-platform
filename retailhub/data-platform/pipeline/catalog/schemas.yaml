@@ -1,0 +1,260 @@
+# The pipeline's schema catalog: what each dataset looks like and where its data lives.
+#
+# Metadata only: no data is stored here. Every job looks schemas up here instead of hard-coding
+# them; when a source changes, this file is the one place to change. The columns match what the
+# exports (backend/scripts/export_data.py) really write; docs/data-dictionary.md explains them.
+#
+# Types: integer, decimal, string, timestamp (ISO 8601 UTC), boolean, object (nested JSON).
+# Locations are relative to DATA_DIR (data/ on your machine, /data in the containers).
+# optional: true on a column means only some files have it; missing is fine, present is expected.
+# source: how a dataset arrives: export (a file from scripts.export_data, the default) or api.
+
+version: 1
+
+layers:
+  raw: lake/raw              # Bronze: exactly as received, one folder per ingestion batch
+  processed: lake/processed  # Silver: cleaned, validated, deduplicated (phase B5)
+  analytics: lake/analytics  # Gold: joined and aggregated for reporting (phases B6, B7)
+  rejected: lake/rejected    # rows that failed a rule, with rule_id and reason (phase B5)
+
+datasets:
+  customers:
+    description: One row per customer account (role customer). No password data; real mail domains rewritten (R11).
+    file: customers.csv
+    format: csv
+    business_key: [customer_id]
+    locations:
+      raw: lake/raw/customers/
+      processed: lake/processed/customers/
+      rejected: lake/rejected/customers/
+    foreign_keys: []
+    columns:
+      - {name: customer_id, type: integer, nullable: false, primary_key: true}
+      - {name: customer_name, type: string, nullable: false}
+      - {name: email, type: string, nullable: false}
+      - {name: phone, type: string, nullable: true}
+      - {name: city, type: string, nullable: true}
+      - {name: state, type: string, nullable: true}
+      - {name: pincode, type: string, nullable: true}
+      - {name: role, type: string, nullable: false, allowed: [customer]}
+      - {name: is_active, type: boolean, nullable: false}
+      - {name: created_at, type: timestamp, nullable: false}
+      - {name: updated_at, type: timestamp, nullable: false}
+
+  products:
+    description: One row per product, with its category and the stock of its active variants.
+    file: products.json
+    format: json
+    business_key: [product_id]
+    locations:
+      raw: lake/raw/products/
+      processed: lake/processed/products/
+      rejected: lake/rejected/products/
+    foreign_keys: []
+    columns:
+      - {name: product_id, type: integer, nullable: false, primary_key: true}
+      - {name: product_name, type: string, nullable: false}
+      - {name: slug, type: string, nullable: false}
+      - {name: sku, type: string, nullable: false}
+      - {name: brand, type: string, nullable: true}
+      - {name: description, type: string, nullable: true}
+      - {name: category_id, type: integer, nullable: false}
+      - {name: category_name, type: string, nullable: false}
+      - {name: parent_category_name, type: string, nullable: true}
+      - {name: price, type: decimal, nullable: false}
+      - {name: sale_price, type: decimal, nullable: true}
+      - {name: sale_start, type: timestamp, nullable: true}
+      - {name: sale_end, type: timestamp, nullable: true}
+      - {name: active, type: boolean, nullable: false}
+      - {name: stock_quantity, type: integer, nullable: false}
+      - {name: variant_count, type: integer, nullable: false}
+      - {name: created_at, type: timestamp, nullable: false}
+      - {name: updated_at, type: timestamp, nullable: false}
+
+  orders:
+    description: One row per order line (order_id + line_no), with the order's status and time.
+    file: orders.csv
+    format: csv
+    business_key: [order_id, line_no]
+    locations:
+      raw: lake/raw/orders/
+      processed: lake/processed/orders/
+      rejected: lake/rejected/orders/
+    foreign_keys:
+      - {column: customer_id, references: customers.customer_id}
+      - {column: product_id, references: products.product_id}
+      - {column: variant_id, references: inventory.variant_id}
+    columns:
+      - {name: order_id, type: integer, nullable: false, primary_key: true}
+      - {name: line_no, type: integer, nullable: false, primary_key: true}
+      - {name: order_number, type: string, nullable: false}
+      - {name: customer_id, type: integer, nullable: false}
+      - {name: product_id, type: integer, nullable: false}
+      - {name: variant_id, type: integer, nullable: false}
+      - {name: sku, type: string, nullable: false}
+      - {name: quantity, type: integer, nullable: false}
+      - {name: unit_price, type: decimal, nullable: false}
+      - {name: discount_per_unit, type: decimal, nullable: false}
+      - {name: line_total, type: decimal, nullable: false}
+      - {name: order_status, type: string, nullable: false, allowed: [PLACED, SHIPPED, DELIVERED, CANCELLED, RETURNED]}
+      - name: source_status
+        type: string
+        nullable: false
+        allowed: [pending, confirmed, processing, shipped, delivered, refund_requested, cancelled, returned, refunded]
+      - {name: shipping_city, type: string, nullable: true}
+      - {name: order_timestamp, type: timestamp, nullable: false}
+      - {name: updated_at, type: timestamp, nullable: false}
+
+  payments:
+    description: One payment per order (the shop keeps payment details on the order).
+    file: payments.csv
+    format: csv
+    business_key: [payment_id]
+    locations:
+      raw: lake/raw/payments/
+      processed: lake/processed/payments/
+      rejected: lake/rejected/payments/
+    foreign_keys:
+      - {column: order_id, references: orders.order_id}
+    columns:
+      - {name: payment_id, type: string, nullable: false, primary_key: true}
+      - {name: order_id, type: integer, nullable: false}
+      - {name: order_number, type: string, nullable: false}
+      - {name: payment_method, type: string, nullable: false, allowed: [COD, UPI, CARD, WALLET]}
+      - {name: payment_status, type: string, nullable: false, allowed: [SUCCESS, FAILED, PENDING, REFUNDED]}
+      - {name: amount, type: decimal, nullable: false}
+      - {name: currency, type: string, nullable: false, allowed: [INR]}
+      - {name: payment_timestamp, type: timestamp, nullable: false}
+      - {name: updated_at, type: timestamp, nullable: false}
+
+  inventory:
+    description: Stock per variant per warehouse.
+    file: inventory.csv
+    format: csv
+    business_key: [variant_id, warehouse_id]
+    locations:
+      raw: lake/raw/inventory/
+      processed: lake/processed/inventory/
+      rejected: lake/rejected/inventory/
+    foreign_keys:
+      - {column: product_id, references: products.product_id}
+    columns:
+      - {name: product_id, type: integer, nullable: false}
+      - {name: variant_id, type: integer, nullable: false, primary_key: true}
+      - {name: sku, type: string, nullable: false}
+      - {name: warehouse_id, type: string, nullable: false, primary_key: true}
+      - {name: stock_quantity, type: integer, nullable: false}
+      - {name: low_stock_threshold, type: integer, nullable: false}
+      - {name: is_active, type: boolean, nullable: false}
+      - {name: updated_at, type: timestamp, nullable: false}
+
+  events:
+    description: Website events (page views and searches), one JSON object per line.
+    file: events.jsonl
+    format: jsonl
+    business_key: [event_id]
+    locations:
+      raw: lake/raw/events/
+      processed: lake/processed/events/
+      rejected: lake/rejected/events/
+    foreign_keys:
+      - {column: user_id, references: customers.customer_id}
+      - {column: product_id, references: products.product_id}
+    columns:
+      - {name: event_id, type: string, nullable: false, primary_key: true}
+      - name: event_type
+        type: string
+        nullable: false
+        allowed: [page_view, product_view, cart_view, checkout_start, checkout_payment, search]
+      - {name: user_id, type: integer, nullable: true}
+      - {name: session_id, type: string, nullable: false}
+      - {name: product_id, type: integer, nullable: true}
+      - {name: page_type, type: string, nullable: false, allowed: [home, category, product, cart, checkout, search, other]}
+      - {name: page_url, type: string, nullable: true}
+      - {name: search_query, type: string, nullable: true}
+      - {name: results_count, type: integer, nullable: true}
+      - {name: device_type, type: string, nullable: true, allowed: [desktop, mobile, tablet]}
+      - {name: browser, type: string, nullable: true}
+      - {name: utm_source, type: string, nullable: true}
+      - {name: duration_seconds, type: integer, nullable: true}
+      - {name: event_timestamp, type: timestamp, nullable: false}
+      - {name: updated_at, type: timestamp, nullable: false}
+      # When the pipeline received the event. Only in files that model delivery (data/dirty):
+      # a late event has received_at days after event_timestamp.
+      - {name: received_at, type: timestamp, nullable: true, optional: true}
+
+  # --- other files that can land in raw/ -----------------------------------------------------
+
+  inventory_legacy:
+    description: The inventory in an older layout (data/dirty only), checked against today's inventory schema to show schema drift.
+    file: inventory_legacy.csv
+    format: csv
+    optional_dataset: true
+    same_schema_as: inventory
+    business_key: [variant_id, warehouse_id]
+    locations:
+      raw: lake/raw/inventory_legacy/
+
+  products_api:
+    description: The catalogue as the shop's API returns it (phase B2, optional path). Active products only; current price as text.
+    file: products.json
+    format: json
+    source: api
+    optional_dataset: true
+    business_key: [id]
+    locations:
+      raw: lake/raw/products_api/
+    foreign_keys: []
+    columns:
+      - {name: id, type: integer, nullable: false, primary_key: true}
+      - {name: slug, type: string, nullable: false}
+      - {name: name, type: string, nullable: false}
+      - {name: brand, type: string, nullable: true}
+      - {name: category, type: object, nullable: false}
+      - {name: price, type: decimal, nullable: false}
+      - {name: regular_price, type: decimal, nullable: false}
+      - {name: discount_percent, type: integer, nullable: false}
+      - {name: image_url, type: string, nullable: true}
+      - {name: in_stock, type: boolean, nullable: false}
+      - {name: is_featured, type: boolean, nullable: false}
+      - {name: rating_average, type: decimal, nullable: true}
+      - {name: rating_count, type: integer, nullable: false}
+
+# Gold datasets, built from processed/ in phases B6 and B7. Their columns are defined when the
+# jobs that build them are written; until then the catalog knows where they will live.
+analytics:
+  enriched_orders:
+    description: Order lines joined with customer, product and payment details.
+    built_from: [orders, customers, products, payments]
+    phase: B6
+    location: lake/analytics/enriched_orders/
+  daily_sales:
+    description: Revenue, orders and units per IST day.
+    built_from: [enriched_orders]
+    phase: B7
+    location: lake/analytics/daily_sales/
+  monthly_sales:
+    description: Revenue, orders and units per IST month.
+    built_from: [enriched_orders]
+    phase: B7
+    location: lake/analytics/monthly_sales/
+  product_performance:
+    description: Units, revenue, returns and views per product.
+    built_from: [enriched_orders, events]
+    phase: B7
+    location: lake/analytics/product_performance/
+  customer_analysis:
+    description: Orders, spend and recency per customer; cohorts.
+    built_from: [enriched_orders, customers]
+    phase: B7
+    location: lake/analytics/customer_analysis/
+  payment_analysis:
+    description: Payment methods, failures and refunds.
+    built_from: [payments, enriched_orders]
+    phase: B7
+    location: lake/analytics/payment_analysis/
+  inventory_status:
+    description: Stock, low-stock flags and sell-through per variant.
+    built_from: [inventory, enriched_orders]
+    phase: B7
+    location: lake/analytics/inventory_status/
