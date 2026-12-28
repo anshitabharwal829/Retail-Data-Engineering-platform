@@ -65,9 +65,13 @@ docker compose run --rm pipeline python -m pipeline.transformation --input-dir /
 docker compose run --rm pipeline python -m pipeline.aggregation
 docker compose run --rm pipeline python -m pipeline.aggregation --job sales --input-dir /data/lake/analytics --output-dir /data/lake/analytics
 
-# Everything after ingestion: clean → join → aggregate (stops at the first stage that fails)
+# Everything after ingestion: clean → join → aggregate, quality checks after each (B10);
+# stops at the first stage that fails; exit code 1 if the run failed
 docker compose run --rm pipeline python -m pipeline --all
 docker compose run --rm pipeline python -m pipeline --all --raw-dir /data/test-lake/raw --lake-dir /data/test-lake
+# Start at a later stage, on the lake as it is: transformation, aggregation, or quality (only the checks)
+docker compose run --rm pipeline python -m pipeline --from transformation
+docker compose run --rm pipeline python -m pipeline --from quality
 
 # SQL over the lake with DuckDB (B8): an interactive shell, a .sql file, or one statement
 docker compose run --rm pipeline python -m pipeline.query
@@ -75,6 +79,9 @@ docker compose run --rm -T pipeline python -m pipeline.query --file sql/revenue_
 docker compose run --rm -T pipeline python -m pipeline.query --sql "SELECT sale_date, total_revenue
     FROM read_parquet('data/lake/analytics/daily-sales/**/*.parquet') ORDER BY sale_date LIMIT 10"
 docker compose run --rm -T pipeline python -m pipeline.query --lake-dir /data/test-lake --file sql/payment_analysis.sql
+
+# The seven business questions' answers (B9) → docs/sample-results/*.md
+docker compose run --rm -T -v ./docs:/docs pipeline python -m pipeline.query.sample_results --output-dir /docs/sample-results
 
 # Compare CSV, JSON, Parquet (Snappy, Gzip, Zstd), ORC and Avro, and measure partition pruning (B8);
 # --update-doc writes the tables into docs/performance.md
@@ -117,10 +124,14 @@ pipeline/
 │   └── __main__.py        python -m pipeline.aggregation [--job sales|payments|inventory]
 ├── query/
 │   ├── duckdb_engine.py   DuckDBEngine: views over the lake's Parquet, query(), query_df(), profile()
+│   ├── sample_results.py  the `-- Sample:` queries in sql/ → docs/sample-results/*.md (B9)
 │   └── __main__.py        python -m pipeline.query: shell, --file, --sql
+├── quality/
+│   └── data_quality.py    DataQualityCheck, CheckResult: 18 checks after cleaning, joins, aggregates (B10)
 ├── benchmarks/
 │   └── format_comparison.py  formats, codecs and partition pruning, measured (docs/performance.md)
-├── __main__.py            python -m pipeline --all: clean → join → aggregate
+├── runner.py              the run: stages, checks, retry, audit record, summary (B10)
+├── __main__.py            python -m pipeline --all | --from <stage>
 ├── common/
 │   ├── spark.py           the local SparkSession
 │   ├── storage.py         Parquet layout: partitions, stage → count back → commit, read_rows()
@@ -130,7 +141,7 @@ pipeline/
 │   ├── reconciliation.py  input = valid + rejected + duplicates, or fail
 │   ├── config.py          settings from the environment
 │   ├── lake.py            the layers, the lake rules, ensure_lake(), latest_batch()
-│   ├── logging_utils.py   JSON log lines with run_id; log files and runs.jsonl
+│   ├── logging_utils.py   StructuredLogger: JSON log lines with run_id; log files and runs.jsonl
 │   ├── retry.py           backoff 1 s, 2 s, 4 s on transient errors only
 │   ├── schemas.py         does a value fit a type; per-column profiles
 │   ├── profiling.py       read a file once and compare it with its catalog entry
@@ -204,6 +215,80 @@ revenue (R14) ₹21,256,110.52, equal in all four sales tables and in a direct S
 columns are in [`docs/data-dictionary.md`](../docs/data-dictionary.md#gold-datasets-datalakeanalytics-phases-b6-and-b7);
 the star schema, the grain and why the aggregates are precomputed in
 [`docs/architecture.md`](../docs/architecture.md#joins-and-the-star-schema-processed-to-analytics-phase-b6).
+
+## SQL analysis (B9)
+
+`sql/` has five files, 26 queries in all, answering seven business questions: revenue by
+day, month and city (1), top products and categories (2), most frequent customers (3), payment
+failure rates (4), cancelled and returned orders (5, `cancelled_returned_analysis.sql`), low
+inventory (6) and month-over-month growth (7). Each file starts with the revenue rule (R14), and
+each query's comment names its question and says `-- Applies R14` or `-- Does NOT apply R14`.
+
+The answers on the current data are in [`docs/sample-results/`](../docs/sample-results/), one
+markdown file per question, with the date and the batch they came from (emails, if any, shown as
+`***@example.com`). `tests/test_queries.py` checks every question on a seven-order lake whose
+answers were worked out by hand, including that revenue from order lines equals monthly-sales to
+the paisa and that revenue + cancelled + returned = every order line.
+
+## Monitoring (B10)
+
+A run of `python -m pipeline` has one `run_id` (`20261228-104959-e0c16514`), and writes:
+
+```
+data/lake/logs/<run_id>.jsonl   every job's JSON log lines (with tracebacks, which the console leaves out)
+data/lake/logs/audit.jsonl      one record per run: times, status, error, rows per stage, every check
+data/lake/logs/latest_run.json  the last run's record
+```
+
+After each stage the quality checks run (`pipeline/quality/data_quality.py`); a failed `error`
+check stops the run, a `warning` is printed and the run goes on:
+
+```
+Quality checks (aggregation):
+  ✓ aggregation    daily_revenue_sums_to_monthly          every month equals the sum of its days, to the paisa
+  ✓ aggregation    monthly_revenue_sums_to_total          months ₹21,256,110.52, enriched orders (R14) ₹21,256,110.52
+  ✓ aggregation    no_negative_revenue                    no negative revenue in any aggregate
+  ✓ aggregation    payment_success_rate_between_0_and_1   every success rate is between 0 and 1
+  ✓ aggregation    daily_sales_has_no_gaps                a row for every day from 2026-09-23 to 2026-12-22
+```
+
+and the run ends with its summary:
+
+```
+═══════════════════════════════════════════════════════════════
+  Pipeline Run Complete — 20261228-104959-e0c16514
+═══════════════════════════════════════════════════════════════
+  Duration:    104 seconds
+  Status:      SUCCESS
+
+  Cleaning:    6 datasets, 0 rejected, 0 duplicates
+  Joins:       20,562 enriched orders, 0 orphans
+  Aggregation: ₹21,256,110.52 total revenue
+  Quality:     18/18 checks passed
+
+  Logs:  /data/lake/logs/20261228-104959-e0c16514.jsonl
+  Audit: /data/lake/logs/audit.jsonl
+═══════════════════════════════════════════════════════════════
+```
+
+A job that fails with a transient error (Spark out of memory, an I/O error) is tried once more
+after 5 seconds. The checks, the retry, the audit record and `--from` are explained in
+[`docs/architecture.md`](../docs/architecture.md#monitoring-and-reliability-phase-b10).
+
+## Troubleshooting
+
+| You see | It means | Do |
+| --- | --- | --- |
+| `Pipeline Run FAILED`, `Error: <stage> failed in job <job> on dataset <dataset>: …` | that job failed; later stages did not run, earlier outputs are kept | fix the cause, then `python -m pipeline --from <stage>` (the summary prints the command) |
+| `GoldError: cannot read <dataset> in …: No magic bytes found` | a Parquet file in that build is damaged | rerun the stage that writes it (`--from cleaning` for processed/), or restore the file |
+| `GoldError: no <dataset> in …` | an earlier stage never published it | run from that stage, or run `--all` |
+| `quality failed in job data_quality: N error-severity check(s) failed: <names> (…)` | the data broke a rule after it was published | look up the check's `details` in `audit.jsonl` / `latest_run.json` |
+| `!` before a check, run still `SUCCESS` | a warning: worth a look, but it did not stop the run (`✗` is a failed error check) | e.g. `daily_sales_has_no_gaps` lists the missing days |
+| `transient error, retrying in 5 s` | Spark ran out of memory or an I/O call failed | if it fails twice, raise `SPARK_DRIVER_MEMORY` or free disk space |
+| `PermissionError: /data/...` | the container user (uid 1000) cannot write to `./data` | `sudo chown -R 1000 data/`, or set `DATA_DIR` |
+
+To read one run's log: `jq -c 'select(.level != "INFO")' data/lake/logs/<run_id>.jsonl`; the last
+run at a glance: `jq '{run_id, status, error, duration_seconds}' data/lake/logs/latest_run.json`.
 
 ## What each extractor checks
 

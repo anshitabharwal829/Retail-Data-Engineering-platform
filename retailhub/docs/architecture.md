@@ -43,6 +43,7 @@ data/
 │   │   └── <dataset>/<year col>=YYYY/<month col>=M/part-….snappy.parquet + <dataset>/_manifest.json   (partitioned, B8)
 │   └── rejected/            customers, products, orders, payments, inventory, events
 │       └── <dataset>/batch_id=<the same>/<dataset>.csv|.jsonl + _manifest.json
+│   └── logs/                <run_id>.jsonl per pipeline run; audit.jsonl (one record per run); latest_run.json (B10)
 ├── test-lake/               a scratch lake for the dirty test files (raw, processed, rejected): never the real one
 ├── logs/                    <job>/<date>.jsonl log lines; runs.jsonl, one line per run
 └── watermarks.json          where each incremental extract stopped
@@ -136,6 +137,8 @@ too. They are not enforced by the filesystem; tests and code review keep to them
                                                      │ aggregated       │
                                                      └──────────────────┘
         all jobs ──► data/logs/ (JSON lines with run_id; runs.jsonl audit trail)
+        python -m pipeline ──► data/lake/logs/ (<run_id>.jsonl; audit.jsonl; latest_run.json) (B10)
+        quality checks after cleaning, after the joins and after the aggregates (B10)
 ```
 
 ## The stack
@@ -553,4 +556,143 @@ container, or with the paths changed to `s3://…`, in Athena.
 
 Spark and DuckDB divide the work: Spark builds the lake (cleaning rules over a million events,
 joins, the checks); DuckDB answers questions about it in milliseconds, without starting a JVM.
+
+## SQL analysis (phase B9)
+
+`data-platform/sql/` answers seven business questions, each query tagged with the question it
+answers and whether it applies the revenue rule:
+
+| # | Question | File |
+| --- | --- | --- |
+| 1 | Revenue by day, month and city, and the direct SQL sum next to the aggregate | `revenue_analysis.sql` |
+| 2 | Top products and categories, by revenue and by units | `product_analysis.sql` |
+| 3 | Most frequent customers, by orders and by spend | `customer_analysis.sql` |
+| 4 | Payment failure percentage, overall and by method | `payment_analysis.sql` |
+| 5 | Cancelled and returned orders: count, %, lost revenue, by month, product and city | `cancelled_returned_analysis.sql` |
+| 6 | Low inventory (stock ≤ 10), with product name and category | `product_analysis.sql` |
+| 7 | Month-over-month growth, computed from daily-sales | `revenue_analysis.sql` |
+
+Every file starts with the R14 box, and every query says `-- Applies R14` or `-- Does NOT apply
+R14 — …`. A query that reads order lines (enriched-orders) and applies R14 has the filter in its
+own `WHERE`; one that reads an aggregate inherits it, and says so. Question 5 is the exception on
+purpose: it is about the orders R14 leaves out, so revenue (R14) + lost revenue = the value of
+every order line (₹21,256,110.52 + ₹1,096,585.10 + ₹391,992.33 on the current data).
+
+Two layers computing the same number must agree: revenue by month straight from enriched-orders
+equals monthly-sales to the paisa, and growth from daily-sales equals monthly-sales'
+`revenue_growth_pct`. `tests/test_queries.py` checks each question on a seven-order lake whose
+answers were worked out by hand. The answers on the real lake are saved by
+`python -m pipeline.query.sample_results` in [`docs/sample-results/`](sample-results/) (queries
+with a `-- Sample: <name>` line; email addresses masked).
+
+## Monitoring and reliability (phase B10)
+
+`python -m pipeline --all` (`pipeline/runner.py`) runs the stages in order, with the quality
+checks after each:
+
+```
+cleaning ─► checks ─► transformation ─► checks ─► aggregation ─► checks ─► summary, audit record
+   │ a failed job, or a failed error-severity check: stop here; earlier outputs stay published
+   └ a transient error: wait 5 s, try the job once more
+```
+
+### Structured logs
+
+Every job of a run logs JSON lines with the same `run_id` (`20261228-104959-e0c16514`: start time
+in UTC, then 8 random hex digits) to the console and to `data/lake/logs/<run_id>.jsonl`. Each line
+starts with the same six fields, then the job's own:
+
+```json
+{"timestamp": "2026-12-28T10:50:12.204Z", "level": "INFO", "job": "clean_orders", "run_id": "20261228-104959-e0c16514",
+ "dataset": "orders", "message": "Cleaning completed", "input_count": 20562, "valid_count": 20562, "rejected_count": 0,
+ "duplicate_count": 0, "duration_seconds": 6.1}
+```
+
+The jobs are `pipeline`, `clean_<dataset>`, `transformation`, `<sales|payments|inventory>_aggregation`
+and `data_quality`. A failure's line on the console has its `error_type` and a one-line message;
+the full traceback is only in the file, so the console stays readable and nothing is lost.
+`StructuredLogger(job, run_id).log(level, message, dataset=…, **fields)` is the interface
+(`common/logging_utils.py`); one line per line makes the file easy to `grep`, `jq` or load into a
+log service (CloudWatch Logs Insights reads JSON lines as they are).
+
+### The audit record
+
+At the end of every run, successful or not, one record is appended to `data/lake/logs/audit.jsonl`
+and the same record is written to `latest_run.json` (what a dashboard or an alert would read):
+`run_id`, `started_at`, `finished_at`, `duration_seconds`, `status` (`SUCCESS`/`FAILED`), `error`
+(with the failed stage, job and dataset), `from_stage`, `total_revenue`, and per stage:
+
+- **cleaning**: per dataset `input`, `valid`, `rejected`, `duplicates`;
+- **transformation**: enriched_orders `input`, `output`, `orphans`; the row counts of the star schema;
+- **aggregation**: each output's rows;
+- every quality check's result, and how many attempts each job took.
+
+An audit trail answers "what ran, when, on what, with what result" without reading logs: the
+record of a run that failed last night is there even if its log file was rotated.
+
+### Quality checks
+
+`pipeline/quality/data_quality.py` holds the checks (custom code, not Great Expectations). Each is
+a `DataQualityCheck(name, severity, stage)` returning a `CheckResult(passed, message, details)`,
+and runs as SQL in DuckDB over the published Parquet, the way a consumer would read it. Spark
+builds the data, so a second engine checking it also catches a mistake in how it was written. An
+**error** stops the pipeline; a **warning** is logged and the run goes on.
+
+| Stage | Check | Severity |
+| --- | --- | --- |
+| cleaning | `required_fields_not_null`: every column the catalog marks NOT NULL | error |
+| cleaning | `order_status_allowed`, `payment_status_allowed`: values in the catalog's list | error |
+| cleaning | `unique_business_keys`: no business key twice, in all six datasets | error |
+| cleaning | `order_timestamp_in_range`: from 2025-01-01 to now | error |
+| cleaning | `orders_reference_customers`, `orders_reference_products`, `payments_reference_orders` | error |
+| cleaning | `reject_rate_below_5_percent`: many rejects can mean the source changed | warning |
+| transformation | `enriched_rows_equal_orders`: the LEFT JOINs neither lost nor added a line | error |
+| transformation | `fact_keys_reference_dimensions`: every fact key is in its dimension | error |
+| transformation | `fact_measures_not_null`: quantity, unit_price, line_total | error |
+| transformation | `no_orphan_order_lines`: kept as Unknown (B6), but worth knowing | warning |
+| aggregation | `daily_revenue_sums_to_monthly`: every month, to the paisa | error |
+| aggregation | `monthly_revenue_sums_to_total`: months = enriched orders with R14 | error |
+| aggregation | `no_negative_revenue`: in all four sales tables | error |
+| aggregation | `payment_success_rate_between_0_and_1` | error |
+| aggregation | `daily_sales_has_no_gaps`: a day without a sale usually means data did not arrive | warning |
+
+The jobs already check their own outputs before publishing (reconciliation, counts, B5–B7). These
+checks run after publishing, across datasets and stages, and are what a separate data-quality
+service would run: they would also catch a file changed by hand or by another tool.
+
+### Retry and recovery
+
+A job that fails with a **transient** error is tried once more after 5 seconds: Spark out of
+memory, a Java `IOException`, an `OSError` other than file-not-found or permission, a timeout or a
+dropped connection (`runner.is_transient`, which also reads the Java exception behind a Py4J
+error). Anything else (wrong data, a missing file, a bug) fails at once: trying again would give
+the same answer. One retry, not three with backoff like the extractors: these jobs are local and
+take seconds to minutes, so a second failure is not going to go away by waiting.
+
+A failure stops the run with one line naming the stage, the job and the dataset:
+
+```
+transformation failed in job transformation on dataset products: GoldError: cannot read products in
+/data/lake/processed/products/batch_id=…: Invalid Input Error: No magic bytes found at end of file '…'
+```
+
+Every stage publishes only complete outputs (stage → count back → rename), and a later stage never
+deletes what an earlier one published. So when a run fails at transformation, `processed/` holds
+the cleaned data from that same run, and after the cause is fixed, the run starts again where it
+stopped:
+
+```bash
+docker compose run --rm pipeline python -m pipeline --from transformation
+```
+
+`--from` takes `cleaning`, `transformation`, `aggregation` or `quality`, and skips the stages
+before it: they read the lake as it is (`quality` runs only the checks, all 18). The audit record
+says which stage a run started from.
+
+### Idempotent reruns
+
+Running the pipeline twice on the same raw data gives the same outputs, row for row, apart from
+`run_id`, the batch ids and the timestamps of the run (`test_a_rerun_gives_the_same_outputs`
+compares every processed and analytics dataset). Each output replaces the build before it; nothing
+is appended twice. On AWS this is what lets a Step Functions or Airflow task be retried safely.
 
