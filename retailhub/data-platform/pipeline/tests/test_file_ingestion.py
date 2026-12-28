@@ -50,11 +50,11 @@ def src(tmp_path):
 
 def test_csv_lands_unchanged_with_a_manifest(src, tmp_path, log):
     write_csv(src / "customers.csv", columns("customers"), [customer(i) for i in range(1, 6)])
-    [result] = ingest(src, tmp_path / "landing", ["customers"], log)
+    [result] = ingest(src, tmp_path / "raw", ["customers"], log)
 
     assert (result.status, result.rows, result.columns) == ("OK", 5, 11)
     assert landed(result).read_bytes() == (src / "customers.csv").read_bytes()
-    parts = landed(result).relative_to(tmp_path / "landing").parts
+    parts = landed(result).relative_to(tmp_path / "raw").parts
     assert parts[0] == "customers" and parts[1].startswith("ingest_date=") and parts[2].startswith("batch_id=")
     info = manifest(result)
     assert info["rows"] == 5 and info["status"] == "OK" and len(info["sha256"]) == 64
@@ -66,7 +66,7 @@ def test_csv_lands_unchanged_with_a_manifest(src, tmp_path, log):
 def test_json_array(src, tmp_path, log):
     products = [{"product_id": i, "product_name": f"P{i}", "price": 99.5, "active": True, "updated_at": TS} for i in range(3)]
     (src / "products.json").write_text(json.dumps(products))
-    [result] = ingest(src, tmp_path / "landing", ["products"], log)
+    [result] = ingest(src, tmp_path / "raw", ["products"], log)
     assert result.rows == 3
     assert result.types["price"]["inferred"] == "decimal"
     assert result.types["active"]["inferred"] == "boolean"
@@ -77,7 +77,7 @@ def test_jsonl_events(src, tmp_path, log):
     lines = [{"event_id": f"pv-{i}", "event_type": "page_view", "user_id": None if i % 2 else i, "session_id": "s",
               "event_timestamp": TS, "updated_at": TS} for i in range(4)]
     (src / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
-    [result] = ingest(src, tmp_path / "landing", ["events"], log)
+    [result] = ingest(src, tmp_path / "raw", ["events"], log)
     assert result.rows == 4
     assert result.types["user_id"]["nulls"] == 2
     assert landed(result).read_bytes() == (src / "events.jsonl").read_bytes()
@@ -98,7 +98,7 @@ def test_dirty_rows_land_exactly_as_they_are(src, tmp_path, log):
     # events: an unexpected field, and a last line cut off half-way
     (src / "events.jsonl").write_text(json.dumps({"event_id": "pv-1", "event_timestamp": TS, "received_at": TS}) + "\n" + '{"event_id": "pv-2", "ev')
 
-    results = {r.dataset: r for r in ingest(src, tmp_path / "landing", ["customers", "orders", "events"], log)}
+    results = {r.dataset: r for r in ingest(src, tmp_path / "raw", ["customers", "orders", "events"], log)}
     for name, filename in (("customers", "customers.csv"), ("orders", "orders.csv"), ("events", "events.jsonl")):
         assert landed(results[name]).read_bytes() == (src / filename).read_bytes()  # byte for byte
 
@@ -116,7 +116,7 @@ def test_dirty_rows_land_exactly_as_they_are(src, tmp_path, log):
 def test_empty_files_still_land(src, tmp_path, log):
     (src / "inventory.csv").write_text(",".join(INVENTORY_HEADER) + "\n")
     (src / "payments.csv").write_bytes(b"")
-    results = {r.dataset: r for r in ingest(src, tmp_path / "landing", ["inventory", "payments"], log)}
+    results = {r.dataset: r for r in ingest(src, tmp_path / "raw", ["inventory", "payments"], log)}
 
     assert results["inventory"].rows == 0
     assert landed(results["inventory"]).read_text() == ",".join(INVENTORY_HEADER) + "\n"
@@ -129,7 +129,7 @@ def test_empty_files_still_land(src, tmp_path, log):
 def test_missing_and_extra_columns_are_reported(src, tmp_path, log):
     columns = [c for c in INVENTORY_HEADER if c != "warehouse_id"] + ["last_counted_by"]
     write_csv(src / "inventory_legacy.csv", columns, [{c: "1" for c in columns} | {"updated_at": TS, "last_counted_by": "ops"}])
-    [result] = ingest(src, tmp_path / "landing", ["inventory_legacy"], log)
+    [result] = ingest(src, tmp_path / "raw", ["inventory_legacy"], log)
     assert result.status == "WARN"
     assert "missing columns: warehouse_id" in result.findings
     assert "unexpected columns: last_counted_by" in result.findings
@@ -137,25 +137,25 @@ def test_missing_and_extra_columns_are_reported(src, tmp_path, log):
 
 def test_type_mismatch_is_a_warning(src, tmp_path, log):
     write_csv(src / "customers.csv", columns("customers"), [customer(1), customer(2) | {"created_at": "22/12/2026"}])
-    [result] = ingest(src, tmp_path / "landing", ["customers"], log)
+    [result] = ingest(src, tmp_path / "raw", ["customers"], log)
     assert "created_at: 1 values are not timestamp (the data looks like string)" in result.findings
 
 
 def test_a_missing_file_fails_only_that_dataset(src, tmp_path, capsys):
     write_csv(src / "customers.csv", columns("customers"), [customer(1)])
-    code = file_ingestion.main(["--source-dir", str(src), "--output-dir", str(tmp_path / "landing")])
+    code = file_ingestion.main(["--source-dir", str(src), "--output-dir", str(tmp_path / "raw")])
     out = capsys.readouterr().out
     assert code == 1
     assert "File Ingestion Summary" in out
     assert "customers ║" in out and "ERROR" in out
-    assert len(list((tmp_path / "landing").glob("customers/*/*/customers.csv"))) == 1
+    assert len(list((tmp_path / "raw").glob("customers/*/*/customers.csv"))) == 1
 
 
 def test_log_lines_are_json(src, tmp_path):
     stream = io.StringIO()
     write_csv(src / "customers.csv", columns("customers"), [customer(1)])
     log = JobLogger("file_ingestion", stream=stream)
-    ingest(src, tmp_path / "landing", ["customers"], log)
+    ingest(src, tmp_path / "raw", ["customers"], log)
     entries = [json.loads(line) for line in stream.getvalue().splitlines()]
     landed_entry = next(e for e in entries if e["message"] == "Landed 1 rows")
     assert landed_entry["run_id"] == log.run_id and landed_entry["job_name"] == "file_ingestion"
@@ -169,7 +169,7 @@ DIRTY = Path("/data/dirty")
 @pytest.mark.skipif(not (DIRTY / "answer_key.json").is_file(), reason="needs data/dirty from scripts.generate_dirty_data")
 def test_the_real_dirty_files_ingest(tmp_path, log):
     names = ["customers", "products", "orders", "payments", "inventory", "inventory_legacy"]  # events is large: see the CLI
-    results = ingest(DIRTY, tmp_path / "landing", names, log)
+    results = ingest(DIRTY, tmp_path / "raw", names, log)
     assert [r.status for r in results if r.status == "ERROR"] == []
     for result in results:
         assert landed(result).read_bytes() == (DIRTY / load_catalog().dataset(result.dataset).file).read_bytes()

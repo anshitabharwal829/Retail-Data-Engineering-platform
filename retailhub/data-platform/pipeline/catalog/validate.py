@@ -1,7 +1,7 @@
 """Check the newest raw batch of every dataset against the catalog (phase B4).
 
     docker compose run --rm pipeline python -m pipeline.catalog.validate                       # $DATA_DIR/lake/raw
-    docker compose run --rm pipeline python -m pipeline.catalog.validate --data-dir /data/landing --verbose
+    docker compose run --rm pipeline python -m pipeline.catalog.validate --data-dir /data/test-lake/raw --verbose
 
 For each dataset in the catalog it reads the newest ingest_date=…/batch_id=… folder and reports:
 

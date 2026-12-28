@@ -206,13 +206,34 @@ that there is one payment per order.
 | **R08** | Duplicates are found by business key; of rows that share a key, keep the one with the latest `updated_at` | Drop the others (count them) |
 | **R09** | A missing or zero `line_total` is recalculated as `quantity × (unit_price − discount_per_unit)` when those are present (set `amount_recalculated = true`); otherwise the row is rejected. A missing payment `amount` is rejected | Reject: `MISSING_AMOUNT` |
 | **R10** | City values are standardised: trim, Title Case, and known aliases mapped (`delhi`, `DELHI`, `new delhi` → `Delhi`; `bangalore` → `Bengaluru`; `bombay` → `Mumbai`) | Fix in place |
-| **R11** | No real personal data in any file: synthetic people only, no password hashes, no real mail-provider domains | Export rewrites the domain; verify fails if one is left |
+| **R11** | No real personal data in any file: synthetic people only, no password hashes, no real mail-provider domains | Export rewrites the domain; verify fails if one is left; cleaning rejects the row: `REAL_EMAIL_DOMAIN` |
+| **R12** | `stock_quantity` and `low_stock_threshold` are not negative | Reject: `NEGATIVE_STOCK` |
+| **R13** | `event_type` is one of the known types (the catalog's list) | Reject: `INVALID_EVENT_TYPE` |
+
+Checks that are not business rules, but keep a row from being read wrongly:
+
+| ID | Check | On failure |
+| --- | --- | --- |
+| **ENC01** | Text has no encoding damage: no mojibake (`PunÃ©`), no bytes that were not UTF-8 (they read as `�`) | Reject: `ENCODING` |
+| **SCH01** | Every value fits its catalog type (integer, decimal, ISO 8601 timestamp, boolean), and the record can be parsed at all | Reject: `BAD_TYPE` or `MALFORMED_RECORD` |
+| **SCH02** | A NOT NULL column (other than the keys, R01) has a value | Reject: `MISSING_VALUE` |
+| **SCH03** | Any other column with an allowed list in the catalog (`role`, `currency`, `payment_method`, `page_type`, `device_type`, …) holds an allowed value | Reject: `NOT_ALLOWED` |
+
+**How the cleaning jobs apply them (phase B5).** The rules run in a fixed order per dataset and a
+row is rejected by the **first** one it breaks, so each rejected row has exactly one `rule_id`
+(`R05`), `reject_code` (`INVALID_STATUS`) and a `reject_reason` a person can read
+(`order_status 'PARTIAL' is not one of PLACED, …`), plus `source_file`, `source_row` (the 0-based
+data row in the raw file), `run_id` and `rejected_at`. The order is: SCH01 (malformed), R01, SCH01
+(types), ENC01, R02, R07, then the dataset's own rules, then SCH03 and SCH02. R02 comes early on
+purpose: an orphan row copied from a row with another defect is reported as the orphan it is.
 
 Notes on the rules:
 
 - **R07, the time window.** The data starts in 2025 (the oldest sign-ups in the simulated history) and ends at the export time. Epoch zero (`1970-01-01`) and dates like 2099 are rejected.
 - **R08, events.** A duplicate event has the same `event_id`; its copy may differ by milliseconds. Keep one.
-- **R09, zero amounts.** No line in this shop costs ₹0 (the cheapest is ₹69.00), so a zero `line_total` is treated like a missing one.
+- **R09, zero amounts.** No line in this shop costs ₹0 (the cheapest is ₹69.00), so a zero `line_total` is treated like a missing one. A missing amount is never turned into 0: it is rebuilt (`amount_recalculated = true` in processed orders) or the row is rejected. A payment has nothing to rebuild from, so a missing payment amount is always rejected.
+- **R10, the aliases.** The data itself (checked 2026-12-28) holds 89 spellings of 39 cities among customers and 92 in shipping addresses, and they differ only in casing (`delhi`, `DELHI`, `Delhi`). The alias list (`CITY_ALIASES` in `data-platform/pipeline/common/cleaning_rules.py`) adds the older names of those same cities (`bombay`, `bangalore`, `gurgaon`, `madras`, …) and maps them to the spelling the data already uses.
+- **R07 and late events.** `received_at` is never checked against the window or changed: a late event arrived after it happened, which is not an error.
 - **R11, email domains.** The simulator gave its made-up shoppers addresses at real mail providers (`gmail.com`, `yahoo.com`, …), and the database keeps them. The export rewrites every domain on the known-provider list (`REAL_EMAIL_DOMAINS` in `backend/scripts/verify_exports.py`) to `example.com` and keeps the part before the `@`: `isaac_bakshi@yahoo.com` → `isaac_bakshi@example.com`. The simulator's typo domains (`gmai.com`, `yahoo.co`, `outlok.com`, …) are not providers and stay, so the pipeline can still find them. A domain on neither list stays too, but the export prints a warning for a person to decide. `verify_exports` fails if a known provider is left.
 
 ## Dirty files: `data/dirty/`

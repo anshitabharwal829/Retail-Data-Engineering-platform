@@ -22,7 +22,7 @@ def read_csv(path):
 
 
 def test_all_six_datasets(tmp_path, fake_db, log):
-    results = extract(fake_db.fetch, NAMES, tmp_path / "landing", tmp_path / "watermarks.json", False, log)
+    results = extract(fake_db.fetch, NAMES, tmp_path / "raw", tmp_path / "watermarks.json", False, log)
     assert {r.dataset: r.rows for r in results} == {"customers": 2, "products": 1, "orders": 2, "payments": 1, "inventory": 2, "events": 3}
     files = {r.dataset: r.path for r in results if r.path is not None}
 
@@ -55,10 +55,10 @@ def test_transient_error_is_retried(tmp_path, fake_db, log, no_sleep):
             raise mysql_error(2013, "Lost connection to MySQL server during query")
         yield from fake_db.fetch(name, watermark)
 
-    [result] = extract(flaky, ["inventory"], tmp_path / "landing", tmp_path / "wm.json", False, log, sleep=no_sleep.append)
+    [result] = extract(flaky, ["inventory"], tmp_path / "raw", tmp_path / "wm.json", False, log, sleep=no_sleep.append)
     assert result.status == "OK" and result.rows == 2  # the whole dataset again, not 1 + 2
     assert calls["n"] == 2 and no_sleep == [1.0]
-    assert not list((tmp_path / "landing").rglob("*.partial"))
+    assert not list((tmp_path / "raw").rglob("*.partial"))
 
 
 def test_permanent_error_is_not_retried(tmp_path, log, no_sleep):
@@ -69,10 +69,10 @@ def test_permanent_error_is_not_retried(tmp_path, log, no_sleep):
         raise ProgrammingError("SELECT ...", {}, pymysql.err.ProgrammingError(1146, "Table 'retailhub.orders' doesn't exist"))
         yield  # a generator, like the real fetch
 
-    [result] = extract(missing_table, ["orders"], tmp_path / "landing", tmp_path / "wm.json", False, log, sleep=no_sleep.append)
+    [result] = extract(missing_table, ["orders"], tmp_path / "raw", tmp_path / "wm.json", False, log, sleep=no_sleep.append)
     assert result.status == "ERROR" and calls["n"] == 1 and no_sleep == []
     assert not (tmp_path / "wm.json").exists()
-    assert not (tmp_path / "landing" / "orders").exists() or not list((tmp_path / "landing" / "orders").rglob("*.csv"))
+    assert not (tmp_path / "raw" / "orders").exists() or not list((tmp_path / "raw" / "orders").rglob("*.csv"))
 
 
 def test_backoff_gives_up_after_three_retries(no_sleep):
@@ -150,12 +150,12 @@ def test_reader_sessions_are_read_only_too():
 def test_extract_from_the_database(reader_engine, tmp_path, log):
     with reader_engine.connect() as connection:
         variants = connection.execute(text("SELECT COUNT(*) FROM product_variants")).scalar()
-    [result] = extract(database_fetch(reader_engine), ["inventory"], tmp_path / "landing", tmp_path / "wm.json", False, log)
+    [result] = extract(database_fetch(reader_engine), ["inventory"], tmp_path / "raw", tmp_path / "wm.json", False, log)
     assert result.status in ("OK", "WARN") and result.rows == variants
 
     # Nothing is newer than the newest row: an incremental run finds nothing and moves nothing
     marks_before = (tmp_path / "wm.json").read_text()
-    [again] = extract(database_fetch(reader_engine), ["inventory"], tmp_path / "landing", tmp_path / "wm.json", True, log)
+    [again] = extract(database_fetch(reader_engine), ["inventory"], tmp_path / "raw", tmp_path / "wm.json", True, log)
     if variants:
         assert again.mode == "incremental" and again.rows == 0
         assert (tmp_path / "wm.json").read_text() == marks_before

@@ -193,6 +193,7 @@ which `docker compose up` does not start:
 docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion                  # files → data/lake/raw/
 docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --incremental   # MySQL → data/lake/raw/
 docker compose run --rm pipeline python -m pipeline.catalog.validate                          # raw vs the schema catalog
+docker compose run --rm pipeline python -m pipeline.cleaning                                  # raw → processed/ + rejected/ (PySpark)
 ```
 
 The lake's layers and rules are described in [`docs/architecture.md`](docs/architecture.md).

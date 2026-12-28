@@ -1,7 +1,8 @@
 # RetailHub data platform
 
-Part B of the project: a data pipeline built on the shop's data. Plain Python for now; PySpark,
-DuckDB and object storage come in later phases. Everything runs locally and is free.
+Part B of the project: a data pipeline built on the shop's data. Plain Python for extraction,
+PySpark (3.5, local mode, Java 17 in the image) for cleaning; DuckDB and object storage come in
+later phases. Everything runs locally and is free.
 
 | Phase | What | Status |
 | --- | --- | --- |
@@ -9,6 +10,7 @@ DuckDB and object storage come in later phases. Everything runs locally and is f
 | B2 | Source extractors (`pipeline/ingestion/`) | done |
 | B3 | The data lake: raw, processed, analytics and rejected layers (`data/lake/`, `pipeline/common/lake.py`) | done |
 | B4 | The schema catalog and validation (`pipeline/catalog/`) | done |
+| B5 | PySpark cleaning jobs: raw → processed and rejected (`pipeline/cleaning/`) | done |
 
 The design, the layers and the rules every job follows are in [`docs/architecture.md`](../docs/architecture.md).
 
@@ -27,9 +29,9 @@ docker compose run --rm pipeline python -m pipeline.common.lake
 # Land the exported files (B1) unchanged in data/lake/raw/
 docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion
 docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion --dataset customers --show-types
-# The dirty files go to a throwaway lake: raw/ is never deleted, so test data must not land there
-docker compose run --rm pipeline sh -c "python -m pipeline.ingestion.file_ingestion --source-dir /data/dirty --output-dir /tmp/lake/raw \
-    && python -m pipeline.catalog.validate --data-dir /tmp/lake/raw"
+# The dirty files go to the scratch lake data/test-lake/: raw/ is never deleted, so test data must not land there
+docker compose run --rm pipeline sh -c "python -m pipeline.ingestion.file_ingestion --source-dir /data/dirty --output-dir /data/test-lake/raw \
+    && python -m pipeline.catalog.validate --data-dir /data/test-lake/raw"
 
 # Extract straight from MySQL
 docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor                # full load
@@ -42,6 +44,15 @@ docker compose run --rm pipeline python -m pipeline.ingestion.api_extractor
 docker compose run --rm pipeline python -m pipeline.catalog.validate
 docker compose run --rm pipeline python -m pipeline.catalog.validate --dataset orders --verbose
 
+# Clean raw → processed/ and rejected/ (all six datasets, or one)
+docker compose run --rm pipeline python -m pipeline.cleaning
+docker compose run --rm pipeline python -m pipeline.cleaning --dataset orders
+
+# The dirty files, end to end in the scratch lake data/test-lake/, checked against the answer key
+docker compose run --rm pipeline sh -c "python -m pipeline.ingestion.file_ingestion --source-dir /data/dirty --output-dir /data/test-lake/raw \
+    && python -m pipeline.cleaning --input-dir /data/test-lake/raw --output-dir /data/test-lake/processed --reject-dir /data/test-lake/rejected \
+    && python -m pipeline.cleaning.verify_against_answer_key --reject-dir /data/test-lake/rejected --answer-key /data/dirty/answer_key.json"
+
 # Tests, lint, types
 docker compose run --rm pipeline pytest
 docker compose run --rm pipeline sh -c "ruff check . && mypy"
@@ -52,7 +63,8 @@ Settings come from environment variables (docker-compose passes `.env`): `PIPELI
 `SOURCE_DIR`, `RAW_DIR`, `LOGS_DIR`, `WATERMARK_FILE`, `CATALOG_FILE`, `API_BASE_URL`). There are no
 credentials in the code.
 
-The old `data/landing/` folder from phase B2 is left as it was; nothing writes to it any more.
+Spark settings can be changed with `SPARK_DRIVER_MEMORY` (default `2g`), `SPARK_SHUFFLE_PARTITIONS` (`8`),
+`SPARK_MASTER` (`local[*]`) and `SPARK_LOG_LEVEL` (`ERROR`).
 
 ## Layout
 
@@ -62,7 +74,15 @@ pipeline/
 │   ├── schemas.yaml       the catalog: columns, types, keys, allowed values, locations
 │   ├── catalog.py         get_schema(), get_location(), and the checks run when it loads
 │   └── validate.py        newest raw batch of each dataset against the catalog
+├── cleaning/
+│   ├── base_cleaner.py    read, rules, dedupe (R08), write, reconcile, publish: shared by all six
+│   ├── clean_*.py         one job per dataset: its rules in order, and its fixes
+│   ├── __main__.py        python -m pipeline.cleaning
+│   └── verify_against_answer_key.py   cleaning output vs the dirty generator's answer key
 ├── common/
+│   ├── spark.py           the local SparkSession
+│   ├── cleaning_rules.py  R07, R09, R10, ENC01 as Python and as Spark expressions
+│   ├── reconciliation.py  input = valid + rejected + duplicates, or fail
 │   ├── config.py          settings from the environment
 │   ├── lake.py            the layers, the lake rules, ensure_lake(), latest_batch()
 │   ├── logging_utils.py   JSON log lines with run_id; log files and runs.jsonl
@@ -96,6 +116,21 @@ data/logs/runs.jsonl           one line per run: run_id, job, status, rows, path
   across all datasets, so a run's files are easy to find together.
 - **The manifest** says what is in the batch and whether it was checked, without opening the
   data. Later phases read it to decide what to process.
+
+## The processed and rejected layers
+
+```
+data/lake/processed/<dataset>/batch_id=<newest raw batch read>/<dataset>.csv|.jsonl   typed, cleaned, + run_id
+data/lake/rejected/<dataset>/batch_id=<the same>/<dataset>.csv|.jsonl                 raw values + rule_id, reject_code,
+                                                                                      reject_reason, source_file,
+                                                                                      source_row, run_id, rejected_at
+each with a _manifest.json: inputs, reconciliation, counts per rule, amounts recalculated
+```
+
+Each job prints its reconciliation, and fails without publishing anything if
+`input ≠ valid + rejected + duplicates`. Rerunning on the same raw batch replaces the partition;
+the rules, their order and the reasons are in [`docs/data-dictionary.md`](../docs/data-dictionary.md#business-rules)
+and the design in [`docs/architecture.md`](../docs/architecture.md#cleaning-raw-to-processed-and-rejected-phase-b5).
 
 ## What each extractor checks
 

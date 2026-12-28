@@ -33,9 +33,12 @@ data/
 │   ├── raw/                 Bronze
 │   │   └── <dataset>/ingest_date=YYYY-MM-DD/batch_id=<UTC time>-<run>/<file> + _manifest.json
 │   ├── processed/           Silver: customers, products, orders, payments, inventory, events
+│   │   └── <dataset>/batch_id=<newest raw batch it was built from>/<dataset>.csv|.jsonl + _manifest.json
 │   ├── analytics/           Gold: enriched_orders, daily_sales, monthly_sales, product_performance,
 │   │                              customer_analysis, payment_analysis, inventory_status
 │   └── rejected/            customers, products, orders, payments, inventory, events
+│       └── <dataset>/batch_id=<the same>/<dataset>.csv|.jsonl + _manifest.json
+├── test-lake/               a scratch lake for the dirty test files (raw, processed, rejected): never the real one
 ├── logs/                    <job>/<date>.jsonl log lines; runs.jsonl, one line per run
 └── watermarks.json          where each incremental extract stopped
 ```
@@ -43,8 +46,8 @@ data/
 | Layer | Also called | What it holds | Written by | Phase |
 | --- | --- | --- | --- | --- |
 | `lake/raw/` | Bronze | Data exactly as it arrived, byte for byte, one folder per ingestion batch, with a manifest (source, rows, SHA-256, schema findings, run_id) | the extractors | B2, B3 |
-| `lake/processed/` | Silver | The same datasets cleaned: types fixed, values standardised (rules R01–R10), duplicates removed, newest version of each row kept | the cleaning jobs | B5 |
-| `lake/rejected/` | Quarantine | Rows that failed a rule, with `rule_id`, reason, source batch and run_id, so nothing is dropped silently | the cleaning jobs | B5 |
+| `lake/processed/` | Silver | The same datasets cleaned: typed per the catalog, cities standardised (R10), missing order amounts rebuilt (R09), duplicates removed (R08), every row carrying its run_id | the cleaning jobs | B5 |
+| `lake/rejected/` | Quarantine | Rows that broke a rule, with their raw values plus `rule_id`, `reject_code`, `reject_reason`, `source_file`, `source_row`, `run_id`, `rejected_at`, so nothing is dropped silently | the cleaning jobs | B5 |
 | `lake/analytics/` | Gold | Joined and aggregated datasets for reports (the seven listed above) | the transformation jobs | B6, B7 |
 
 The exact folder of every dataset in every layer is in the catalog
@@ -81,11 +84,15 @@ too. They are not enforced by the filesystem; tests and code review keep to them
    No job reads MySQL and writes processed/; no job reads raw/ and writes analytics/.
 3. **Every output carries its run_id.** It is in each manifest, in every log line
    (`data/logs/<job>/<date>.jsonl`), and in the audit trail (`data/logs/runs.jsonl`, one line per
-   run with its status, rows and paths). From B5, processed and rejected rows carry it too.
-4. **Processed and analytics outputs are idempotent per run partition.** Running a job again on
-   the same input replaces that partition (written to a temporary folder, then swapped in). It
+   run with its status, rows and paths). Every processed and rejected row carries it too.
+4. **Processed and analytics outputs are idempotent per input partition.** Running a job again on
+   the same input replaces that partition (written to a staging folder, then swapped in). It
    never appends the same rows twice and never rewrites the whole dataset. Raw is the exception,
-   since it only grows (rule 1). *Implemented with the jobs themselves, from phase B5.*
+   since it only grows (rule 1). The cleaning jobs (B5) name the partition after the newest raw
+   batch they read, `batch_id=…`, not after their own run: a run_id is new on every run, so a
+   partition named after it could never be "the same partition" on a rerun. The run that wrote
+   it is in the manifest and in every row. A newer raw batch gives a new partition beside the old
+   one; the newest partition is the current truth.
 
 ## Data flow
 
@@ -127,10 +134,10 @@ too. They are not enforced by the filesystem; tests and code review keep to them
 | Stage | Now | Later | Why |
 | --- | --- | --- | --- |
 | Extraction | Plain Python, SQLAlchemy 2 (sync, PyMySQL), httpx | the same | Extraction is I/O, not computation: streaming rows to a file needs no cluster |
-| Cleaning and transformation | (none yet) | PySpark from B5 | Rules over a million-plus events and joins across datasets; the same code runs on a laptop and on AWS Glue |
+| Cleaning and transformation | PySpark 3.5 (`local[*]`, Java 17), from B5 | the same code on AWS Glue or EMR | Rules over a million-plus events and joins across datasets; the same code runs on a laptop and on a cluster |
 | Querying | (none yet) | DuckDB locally, Athena on AWS, from B8 | SQL straight over the lake's files, with no warehouse to load |
 | Storage | The local filesystem (`data/lake/`) | S3 | The layout (`layer/dataset/partition=…/`) is the same as S3 object keys, so the move only changes the root |
-| File formats | As received (CSV, JSON, JSONL) in raw | Parquet in processed and analytics | Columnar, compressed, typed: much faster to query |
+| File formats | As received (CSV, JSON, JSONL) in raw; CSV and JSON lines in processed and rejected | Parquet in processed and analytics (B8) | Columnar, compressed, typed: much faster to query |
 | Orchestration | A CLI runner (`docker compose run … python -m …`) | Glue Workflows or Step Functions | Each job is already one command with an exit code, which a scheduler can call |
 | Metadata | `pipeline/catalog/schemas.yaml` | the Glue Data Catalog | The same idea: a table's schema and location, kept apart from its data |
 
@@ -244,3 +251,57 @@ RetailHub uses both, at different layers. **Raw is schema-on-read**: anything la
 catalog plus `pipeline.catalog.validate` check it afterwards. **Processed and analytics behave as
 schema-on-write** (from B5): the cleaning jobs apply the catalog's types and rules, and send
 anything that does not fit to `rejected/`, so the reporting layers only hold data that fits.
+
+## Cleaning: raw to processed and rejected (phase B5)
+
+Six PySpark jobs, one per dataset (`data-platform/pipeline/cleaning/`), all built on one base
+class. Each job reads the newest full raw batch of its dataset (plus any incremental batches
+after it), applies its rules, and writes two outputs:
+
+```
+raw/orders/…/batch_id=B/orders.csv   21,179 rows (dirty test data)
+        │  rules in order: R01 → SCH01 → R02 → R07 → R05 → R03 → R04 → R09 → SCH03 → SCH02
+        ├──► rejected/orders/batch_id=B/orders.csv      567 rows, each with the one rule it broke
+        │  cast to the catalog's types; R10 cities; R09 rebuilds 154 missing amounts
+        │  R08: one row per (order_id, line_no), the latest updated_at
+        ├──► (411 duplicates removed, counted)
+        ▼
+processed/orders/batch_id=B/orders.csv  20,201 rows        21,179 = 20,201 + 567 + 411 ✓
+```
+
+**Every row is accounted for.** After each job, `input = valid + rejected + duplicates removed`,
+with valid and rejected counted back from the files actually written. If the counts do not add
+up, the job fails and its output is not published: the staging folder is deleted and the previous
+partition stays as it was. On the dirty test data this holds for all six datasets, and all 54,110
+defects in the generator's answer key are found, with no false positives
+(`python -m pipeline.cleaning.verify_against_answer_key`; `test_answer_key.py` runs the same
+check in CI on a small synthetic export).
+
+**Why PySpark rather than pandas.** pandas holds the whole dataset in one process's memory:
+fine for 20,000 orders, not for 20 million. Spark splits the work into partitions processed in
+parallel, on the cores of one machine now (`local[*]`) and on the machines of a cluster later, with
+the same code. The rules are written as Spark column expressions, not Python functions called row
+by row, so they run inside Spark's engine; each rule also has a plain Python version
+(`pipeline/common/cleaning_rules.py`), and the tests check that the two agree.
+
+**Why reject instead of silently fixing.** A rejected row is visible: someone looks at it, finds
+the bug in the source, and fixes it there. A silently "fixed" row hides the problem, and if the
+fix was a guess, the reports are wrong without anyone knowing. So the jobs fix only what is known
+and safe: city casing and known aliases (R10), and an order amount that can be worked out exactly
+from quantity and price (R09, flagged `amount_recalculated`). A missing amount is never turned
+into zero, and a payment amount, which cannot be worked out, is rejected.
+
+**Why reconciliation matters.** The worst bug in a pipeline is silent data loss: 1,000 orders go
+in, 999 come out, and nobody notices until a report is wrong. Checking the counts after every job
+catches it at once, in the job that lost the row. Banks, exchanges and hospitals require exactly
+this kind of control.
+
+**Idempotency.** A job that fails halfway and is run again must give the same result, not double
+the data. The jobs write to a staging folder, publish by renaming it over the partition for the
+same input, and sort their output, so a rerun gives the same rows in the same order (only
+`run_id` and `rejected_at` differ). `test_rerun_replaces_its_partition` checks this.
+
+**Why a base class.** Every job does the same five steps: read, clean, deduplicate, write,
+reconcile. `BaseCleaner.run()` does them in one place, so no job can skip reconciliation or write
+differently; a job only lists its rules and fixes. In production the same place would also send
+alerts and route rejected rows to a dead-letter queue for review.
