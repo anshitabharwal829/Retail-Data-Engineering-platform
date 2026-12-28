@@ -1,4 +1,4 @@
-import { BarChart3, FileDown, LayoutDashboard, type LucideIcon, Package, Shield, ShoppingBag, TicketPercent, Users } from "lucide-react";
+import { Activity, BarChart3, Database, FileDown, LayoutDashboard, type LucideIcon, Package, Shield, ShoppingBag, TicketPercent, Users } from "lucide-react";
 import { Suspense } from "react";
 import { NavLink, Outlet } from "react-router";
 
@@ -13,6 +13,8 @@ const LINKS: { to: string; label: string; end: boolean; icon: LucideIcon }[] = [
   { to: "/admin/customers", label: "Customers", end: false, icon: Users },
   { to: "/admin/coupons", label: "Coupons", end: false, icon: TicketPercent },
   { to: "/admin/analytics", label: "Analytics", end: false, icon: BarChart3 },
+  { to: "/admin/data-platform", label: "Data platform", end: false, icon: Database },
+  { to: "/admin/pipeline", label: "Pipeline", end: false, icon: Activity },
   { to: "/admin/reports", label: "Reports", end: false, icon: FileDown },
 ];
 

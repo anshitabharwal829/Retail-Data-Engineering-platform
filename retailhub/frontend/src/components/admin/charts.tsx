@@ -165,6 +165,38 @@ export function RevenueChart({ data, height = 260 }: { data: { date: string; rev
   );
 }
 
+/** Revenue per month as columns, with each month's change from the one before in the tooltip. */
+export function MonthlyRevenueChart({ data, height = 260 }: { data: { label: string; revenue: number; orders: number; growth: number | null }[]; height?: number }) {
+  return (
+    <>
+      <div style={{ height }} role="img" aria-label={data.map((d) => `${d.label}: ${formatINR(d.revenue)}`).join("; ")}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 24, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid vertical={false} stroke={GRID} />
+            <XAxis dataKey="label" tick={{ fill: AXIS, fontSize: 12 }} tickLine={false} axisLine={{ stroke: GRID }} />
+            <YAxis tickFormatter={(v: number) => compactINR(v)} tick={{ fill: AXIS, fontSize: 12 }} tickLine={false} axisLine={false} width={64} />
+            <Tooltip
+              cursor={{ fill: "#eef2ff" }}
+              content={({ active, payload }) => {
+                const p = active && payload?.[0]?.payload;
+                return p ? (
+                  <TooltipBox title={p.label} rows={[["Revenue", formatINR(p.revenue)], ["Orders", p.orders.toLocaleString("en-IN")],
+                    ["Change", p.growth === null ? "–" : `${p.growth > 0 ? "+" : ""}${p.growth}%`]]} />
+                ) : null;
+              }}
+            />
+            <Bar dataKey="revenue" fill={SERIES} radius={[4, 4, 0, 0]} maxBarSize={64} isAnimationActive={false}>
+              <LabelList dataKey="revenue" position="top" formatter={(v) => compactINR(Number(v))} style={{ fill: "#0f172a", fontSize: 12, fontWeight: 600 }} />
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <DataTable caption="Revenue per month" head={["Month", "Orders", "Revenue", "Change"]}
+        rows={data.map((d) => [d.label, d.orders.toLocaleString("en-IN"), formatINR(d.revenue), d.growth === null ? "–" : `${d.growth}%`])} />
+    </>
+  );
+}
+
 /** Horizontal bars for a ranking: one series, so no legend; the values are written at the bar ends. */
 export function RankedBars({ data, valueLabel = "Revenue", format = (v: number) => formatINR(v), emptyText = "No sales in this period." }: {
   data: { label: string; value: number; detail?: string }[];

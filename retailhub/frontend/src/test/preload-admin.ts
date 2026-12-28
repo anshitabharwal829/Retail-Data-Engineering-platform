@@ -5,6 +5,8 @@ export function preloadAdminPages() {
     import("@/pages/admin/Coupons"),
     import("@/pages/admin/CustomerDetail"),
     import("@/pages/admin/Customers"),
+    import("@/pages/admin/DataPlatform"),
+    import("@/pages/admin/PipelineMonitor"),
     import("@/pages/admin/Dashboard"),
     import("@/pages/admin/OrderDetail"),
     import("@/pages/admin/Orders"),

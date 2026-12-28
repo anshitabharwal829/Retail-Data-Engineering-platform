@@ -30,6 +30,8 @@ const AdminAnalytics = lazy(() => import("@/pages/admin/Analytics"));
 const AdminCoupons = lazy(() => import("@/pages/admin/Coupons"));
 const AdminCustomerDetail = lazy(() => import("@/pages/admin/CustomerDetail"));
 const AdminCustomers = lazy(() => import("@/pages/admin/Customers"));
+const AdminDataPlatform = lazy(() => import("@/pages/admin/DataPlatform"));
+const AdminPipelineMonitor = lazy(() => import("@/pages/admin/PipelineMonitor"));
 const AdminDashboard = lazy(() => import("@/pages/admin/Dashboard"));
 const AdminOrderDetail = lazy(() => import("@/pages/admin/OrderDetail"));
 const AdminOrders = lazy(() => import("@/pages/admin/Orders"));
@@ -76,6 +78,8 @@ export function AppRoutes() {
             <Route path="customers/:customerId" element={<AdminCustomerDetail />} />
             <Route path="coupons" element={<AdminCoupons />} />
             <Route path="analytics" element={<AdminAnalytics />} />
+            <Route path="data-platform" element={<AdminDataPlatform />} />
+            <Route path="pipeline" element={<AdminPipelineMonitor />} />
             <Route path="reports" element={<AdminReports />} />
           </Route>
         </Route>

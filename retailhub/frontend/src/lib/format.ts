@@ -38,3 +38,28 @@ export function timeAgo(isoUtc: string, now = Date.now()): string {
   }
   return formatDateIST(isoUtc);
 }
+
+const indian = new Intl.NumberFormat("en-IN");
+
+/** Counts with Indian grouping: 1162119 -> "11,62,119". */
+export function formatCount(value: number): string {
+  return indian.format(value);
+}
+
+/** Big amounts in words, the Indian way: "₹2.13 crore", "₹21.26 lakh", else the exact amount. */
+export function formatINRWords(amount: number): string {
+  if (Math.abs(amount) >= 1e7) return `₹${(amount / 1e7).toFixed(2)} crore`;
+  if (Math.abs(amount) >= 1e5) return `₹${(amount / 1e5).toFixed(2)} lakh`;
+  return formatINR(amount);
+}
+
+/** A fraction as a percentage: 0.9173 -> "91.73%"; null -> "–". */
+export function formatPercent(fraction: number | null | undefined, digits = 2): string {
+  return fraction === null || fraction === undefined ? "–" : `${(fraction * 100).toFixed(digits)}%`;
+}
+
+/** Seconds as "1 min 44 s" (or "44 s"). */
+export function formatDuration(seconds: number): string {
+  const s = Math.round(seconds);
+  return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+}
