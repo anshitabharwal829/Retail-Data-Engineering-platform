@@ -31,7 +31,8 @@ def test_get_location_per_layer(tmp_path: Path) -> None:
     assert get_location("customers", "raw", tmp_path) == tmp_path / "lake/raw/customers"
     assert get_location("orders", "processed", tmp_path) == tmp_path / "lake/processed/orders"
     assert get_location("events", "rejected", tmp_path) == tmp_path / "lake/rejected/events"
-    assert get_location("daily_sales", "analytics", tmp_path) == tmp_path / "lake/analytics/daily_sales"
+    assert get_location("daily_sales", "analytics", tmp_path) == tmp_path / "lake/analytics/daily-sales"
+    assert get_location("fact_sales", "analytics", tmp_path) == tmp_path / "lake/analytics/star-schema/fact_sales"
     with pytest.raises(CatalogError, match="no processed location"):
         get_location("products_api", "processed", tmp_path)
     with pytest.raises(CatalogError, match="only has an analytics location"):
@@ -63,7 +64,7 @@ def test_legacy_inventory_uses_inventory_schema() -> None:
 def test_list_datasets() -> None:
     assert list_datasets(include_optional=False) == ["customers", "products", "orders", "payments", "inventory", "events"]
     assert {"inventory_legacy", "products_api"} <= set(list_datasets())
-    assert len(load_catalog().analytics) == 7
+    assert len(load_catalog().analytics) == 14
 
 
 @pytest.mark.parametrize(("change", "message"), [

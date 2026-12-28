@@ -108,7 +108,9 @@ def test_ensure_lake_creates_every_layer(tmp_path: Path) -> None:
     for layer in ("raw", "processed", "analytics", "rejected"):
         assert (lake / layer).is_dir()
     assert {p.name for p in (lake / "analytics").iterdir()} == {
-        "enriched_orders", "daily_sales", "monthly_sales", "product_performance", "customer_analysis", "payment_analysis", "inventory_status"}
+        "enriched-orders", "order-payment-summary", "star-schema", "daily-sales", "monthly-sales", "product-performance",
+        "customer-analysis", "payment-analysis", "payment-method-summary", "inventory-status", "low-stock-alerts"}
+    assert {p.name for p in (lake / "analytics" / "star-schema").iterdir()} == {"fact_sales", "dim_customer", "dim_product", "dim_date"}
     assert {p.name for p in (lake / "processed").iterdir()} == {"customers", "products", "orders", "payments", "inventory", "events"}
     assert (tmp_path / "logs").is_dir()
     assert made and ensure_lake(tmp_path) == []  # running it again changes nothing

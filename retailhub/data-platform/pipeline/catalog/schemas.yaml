@@ -220,41 +220,77 @@ datasets:
       - {name: rating_average, type: decimal, nullable: true}
       - {name: rating_count, type: integer, nullable: false}
 
-# Gold datasets, built from processed/ in phases B6 and B7. Their columns are defined when the
-# jobs that build them are written; until then the catalog knows where they will live.
+# Gold datasets (phases B6 and B7), Parquet with Snappy, each in <location>/batch_id=<input batch>/.
+# Their columns are in docs/data-dictionary.md. B6 builds the first group from processed/; B7
+# aggregates them. Revenue in every aggregate follows R14 (pipeline/common/revenue.py).
 analytics:
   enriched_orders:
-    description: Order lines joined with customer, product and payment details.
-    built_from: [orders, customers, products, payments]
+    description: One row per order line, with its customer and product (LEFT JOIN; customer_found, product_found).
+    built_from: [orders, customers, products]
     phase: B6
-    location: lake/analytics/enriched_orders/
+    location: lake/analytics/enriched-orders/
+  order_payment_summary:
+    description: One row per order, its payments summed up (payments are order grain, so they are not joined into order lines).
+    built_from: [payments]
+    phase: B6
+    location: lake/analytics/order-payment-summary/
+  fact_sales:
+    description: "Star schema fact: one row per order line, measures and keys to the dimensions."
+    built_from: [enriched_orders, dim_customer, dim_product, dim_date]
+    phase: B6
+    location: lake/analytics/star-schema/fact_sales/
+  dim_customer:
+    description: "Star schema dimension: one row per customer, plus the Unknown member (customer_key -1)."
+    built_from: [customers]
+    phase: B6
+    location: lake/analytics/star-schema/dim_customer/
+  dim_product:
+    description: "Star schema dimension: one row per product, plus the Unknown member (product_key -1)."
+    built_from: [products]
+    phase: B6
+    location: lake/analytics/star-schema/dim_product/
+  dim_date:
+    description: "Star schema dimension: one row per calendar day (IST) the orders cover, 30 days either side."
+    built_from: [orders]
+    phase: B6
+    location: lake/analytics/star-schema/dim_date/
   daily_sales:
-    description: Revenue, orders and units per IST day.
+    description: Revenue (R14), orders, units and average order value per IST day.
     built_from: [enriched_orders]
     phase: B7
-    location: lake/analytics/daily_sales/
+    location: lake/analytics/daily-sales/
   monthly_sales:
-    description: Revenue, orders and units per IST month.
+    description: The same per IST month, with growth against the previous month.
     built_from: [enriched_orders]
     phase: B7
-    location: lake/analytics/monthly_sales/
+    location: lake/analytics/monthly-sales/
   product_performance:
-    description: Units, revenue, returns and views per product.
-    built_from: [enriched_orders, events]
+    description: Revenue (R14), units, orders and average price per product.
+    built_from: [enriched_orders]
     phase: B7
-    location: lake/analytics/product_performance/
+    location: lake/analytics/product-performance/
   customer_analysis:
-    description: Orders, spend and recency per customer; cohorts.
-    built_from: [enriched_orders, customers]
+    description: Revenue (R14), orders, first and last order and average order value per customer.
+    built_from: [enriched_orders]
     phase: B7
-    location: lake/analytics/customer_analysis/
+    location: lake/analytics/customer-analysis/
   payment_analysis:
-    description: Payment methods, failures and refunds.
-    built_from: [payments, enriched_orders]
+    description: Payments per IST day and method, by status, with success rate.
+    built_from: [payments]
     phase: B7
-    location: lake/analytics/payment_analysis/
+    location: lake/analytics/payment-analysis/
+  payment_method_summary:
+    description: Payments per method over the whole period.
+    built_from: [payments]
+    phase: B7
+    location: lake/analytics/payment-method-summary/
   inventory_status:
-    description: Stock, low-stock flags and sell-through per variant.
-    built_from: [inventory, enriched_orders]
+    description: Stock per variant and warehouse, with a stock level and a reorder flag.
+    built_from: [inventory, products]
     phase: B7
-    location: lake/analytics/inventory_status/
+    location: lake/analytics/inventory-status/
+  low_stock_alerts:
+    description: The inventory rows with 10 or fewer units left.
+    built_from: [inventory_status]
+    phase: B7
+    location: lake/analytics/low-stock-alerts/
