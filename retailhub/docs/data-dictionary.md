@@ -293,6 +293,11 @@ fixed or deduplicated as its `expected_handling` says, and nothing else may be.
 
 Every Gold dataset is Parquet (Snappy), in `<folder>/batch_id=<the processed batch it was built
 from>/`, with a `_manifest.json` (inputs and their row counts, the checks that passed, run_id).
+The large ones are partitioned by month instead (phase B8): `<folder>/<year column>=YYYY/<month
+column>=M/`, one manifest at the top, and two more columns in every row, the partition columns
+(`order_year`/`order_month` in enriched-orders and fact_sales, `year`/`month` in daily-sales and
+payment-analysis; monthly-sales uses its `sale_year`) and `batch_id`. Processed events have
+`event_year`/`event_month` and `batch_id` the same way. The partition months are IST months.
 Money is ₹ (`decimal`), to the paisa. Dates are Indian dates (IST, Asia/Kolkata): an order placed
 at 18:45 UTC on 1 December counts for 2 December. Revenue is R14. Every row also has the `run_id`
 that wrote it.

@@ -1,7 +1,8 @@
 # RetailHub data platform
 
 Part B of the project: a data pipeline built on the shop's data. Plain Python for extraction,
-PySpark (3.5, local mode, Java 17 in the image) for cleaning, joins and aggregates; DuckDB and object storage come in
+PySpark (3.5, local mode, Java 17 in the image) for cleaning, joins and aggregates, Parquet for
+storage and DuckDB for SQL over it; DuckDB and object storage come in
 later phases. Everything runs locally and is free.
 
 | Phase | What | Status |
@@ -13,6 +14,7 @@ later phases. Everything runs locally and is free.
 | B5 | PySpark cleaning jobs: raw → processed and rejected (`pipeline/cleaning/`) | done |
 | B6 | Joins and the star schema: processed → analytics (`pipeline/transformation/`) | done |
 | B7 | Sales, payment and inventory aggregates, revenue rule R14 (`pipeline/aggregation/`) | done |
+| B8 | Parquet everywhere after raw, monthly partitions, format benchmark, DuckDB queries (`pipeline/common/storage.py`, `pipeline/query/`, `pipeline/benchmarks/`, `sql/`) | done |
 
 The design, the layers and the rules every job follows are in [`docs/architecture.md`](../docs/architecture.md).
 
@@ -67,6 +69,17 @@ docker compose run --rm pipeline python -m pipeline.aggregation --job sales --in
 docker compose run --rm pipeline python -m pipeline --all
 docker compose run --rm pipeline python -m pipeline --all --raw-dir /data/test-lake/raw --lake-dir /data/test-lake
 
+# SQL over the lake with DuckDB (B8): an interactive shell, a .sql file, or one statement
+docker compose run --rm pipeline python -m pipeline.query
+docker compose run --rm -T pipeline python -m pipeline.query --file sql/revenue_analysis.sql
+docker compose run --rm -T pipeline python -m pipeline.query --sql "SELECT sale_date, total_revenue
+    FROM read_parquet('data/lake/analytics/daily-sales/**/*.parquet') ORDER BY sale_date LIMIT 10"
+docker compose run --rm -T pipeline python -m pipeline.query --lake-dir /data/test-lake --file sql/payment_analysis.sql
+
+# Compare CSV, JSON, Parquet (Snappy, Gzip, Zstd), ORC and Avro, and measure partition pruning (B8);
+# --update-doc writes the tables into docs/performance.md
+docker compose run --rm -T -v ./docs:/docs pipeline python -m pipeline.benchmarks.format_comparison --update-doc /docs/performance.md
+
 # Tests, lint, types
 docker compose run --rm pipeline pytest
 docker compose run --rm pipeline sh -c "ruff check . && mypy"
@@ -102,10 +115,16 @@ pipeline/
 │   ├── payment_analysis.py    per day and method; per method
 │   ├── inventory_analysis.py  stock levels, low-stock alerts
 │   └── __main__.py        python -m pipeline.aggregation [--job sales|payments|inventory]
+├── query/
+│   ├── duckdb_engine.py   DuckDBEngine: views over the lake's Parquet, query(), query_df(), profile()
+│   └── __main__.py        python -m pipeline.query: shell, --file, --sql
+├── benchmarks/
+│   └── format_comparison.py  formats, codecs and partition pruning, measured (docs/performance.md)
 ├── __main__.py            python -m pipeline --all: clean → join → aggregate
 ├── common/
 │   ├── spark.py           the local SparkSession
-│   ├── gold.py            read processed/analytics partitions; write Parquet, verify, publish
+│   ├── storage.py         Parquet layout: partitions, stage → count back → commit, read_rows()
+│   ├── gold.py            read processed/analytics builds; write Gold, verify the count, publish
 │   ├── revenue.py         R14: apply_revenue_filter()
 │   ├── cleaning_rules.py  R07, R09, R10, ENC01 as Python and as Spark expressions
 │   ├── reconciliation.py  input = valid + rejected + duplicates, or fail
@@ -146,12 +165,17 @@ data/logs/runs.jsonl           one line per run: run_id, job, status, rows, path
 ## The processed and rejected layers
 
 ```
-data/lake/processed/<dataset>/batch_id=<newest raw batch read>/<dataset>.csv|.jsonl   typed, cleaned, + run_id
+data/lake/processed/<dataset>/batch_id=<newest raw batch read>/part-….snappy.parquet  typed, cleaned, + run_id
+data/lake/processed/events/event_year=YYYY/event_month=M/part-….snappy.parquet       the large one, by IST month
 data/lake/rejected/<dataset>/batch_id=<the same>/<dataset>.csv|.jsonl                 raw values + rule_id, reject_code,
                                                                                       reject_reason, source_file,
                                                                                       source_row, run_id, rejected_at
 each with a _manifest.json: inputs, reconciliation, counts per rule, amounts recalculated
 ```
+
+processed/ holds the current build of each dataset: a new one replaces it (raw keeps every batch,
+so any build can be made again). rejected/ keeps one partition per input batch, as the CSV or JSON
+lines the rows came in, so a person can read the raw values.
 
 Each job prints its reconciliation, and fails without publishing anything if
 `input ≠ valid + rejected + duplicates`. Rerunning on the same raw batch replaces the partition;
@@ -161,12 +185,18 @@ and the design in [`docs/architecture.md`](../docs/architecture.md#cleaning-raw-
 ## The analytics layer
 
 ```
-data/lake/analytics/enriched-orders/batch_id=<processed batch>/part-….snappy.parquet + _manifest.json
-data/lake/analytics/order-payment-summary/…
-data/lake/analytics/star-schema/{fact_sales,dim_customer,dim_product,dim_date}/…
-data/lake/analytics/{daily-sales,monthly-sales,product-performance,customer-analysis}/…
-data/lake/analytics/{payment-analysis,payment-method-summary,inventory-status,low-stock-alerts}/…
+data/lake/analytics/enriched-orders/order_year=YYYY/order_month=M/part-….snappy.parquet + _manifest.json (at the top)
+data/lake/analytics/star-schema/fact_sales/order_year=YYYY/order_month=M/…
+data/lake/analytics/{daily-sales,payment-analysis}/year=YYYY/month=M/…
+data/lake/analytics/monthly-sales/sale_year=YYYY/…
+data/lake/analytics/order-payment-summary/batch_id=<processed batch>/part-….snappy.parquet + _manifest.json
+data/lake/analytics/star-schema/{dim_customer,dim_product,dim_date}/batch_id=…/…
+data/lake/analytics/{product-performance,customer-analysis,payment-method-summary,inventory-status,low-stock-alerts}/batch_id=…/…
 ```
+
+The partitioned datasets carry `batch_id` in their rows and manifest instead of a folder. Why these
+and not others, and what the partitions buy, is in
+[`docs/performance.md`](../docs/performance.md#partitioning-and-partition-pruning).
 
 Every job prints a summary (rows out, rows in) and its checks, and publishes an output only after
 counting its rows back from the Parquet files. On the current data: 20,562 order lines, 0 orphans,

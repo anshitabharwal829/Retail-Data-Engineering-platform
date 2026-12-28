@@ -1,7 +1,8 @@
 # Aggregations (phase B7)
 
 Report tables built from the Gold and Silver layers, written as Parquet (Snappy) to
-`data/lake/analytics/<dataset>/batch_id=<input batch>/`.
+`data/lake/analytics/<dataset>/batch_id=<input batch>/`, or, for `daily-sales`, `monthly-sales`
+and `payment-analysis`, partitioned by month (`year=2026/month=11/`; phase B8).
 
 | Job (`--job`) | Module | Reads | Writes |
 | --- | --- | --- | --- |

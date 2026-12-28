@@ -32,13 +32,15 @@ data/
 ├── lake/
 │   ├── raw/                 Bronze
 │   │   └── <dataset>/ingest_date=YYYY-MM-DD/batch_id=<UTC time>-<run>/<file> + _manifest.json
-│   ├── processed/           Silver: customers, products, orders, payments, inventory, events
-│   │   └── <dataset>/batch_id=<newest raw batch it was built from>/<dataset>.csv|.jsonl + _manifest.json
+│   ├── processed/           Silver (Parquet, Snappy): customers, products, orders, payments, inventory, events
+│   │   ├── <dataset>/batch_id=<newest raw batch it was built from>/part-….snappy.parquet + _manifest.json
+│   │   └── events/event_year=YYYY/event_month=M/part-….snappy.parquet, events/_manifest.json   (partitioned, B8)
 │   ├── analytics/           Gold (Parquet, Snappy): enriched-orders, order-payment-summary,
 │   │   │                          star-schema/{fact_sales,dim_customer,dim_product,dim_date},
 │   │   │                          daily-sales, monthly-sales, product-performance, customer-analysis,
 │   │   │                          payment-analysis, payment-method-summary, inventory-status, low-stock-alerts
-│   │   └── <dataset>/batch_id=<the processed batch it was built from>/part-….snappy.parquet + _manifest.json
+│   │   ├── <dataset>/batch_id=<the processed batch it was built from>/part-….snappy.parquet + _manifest.json
+│   │   └── <dataset>/<year col>=YYYY/<month col>=M/part-….snappy.parquet + <dataset>/_manifest.json   (partitioned, B8)
 │   └── rejected/            customers, products, orders, payments, inventory, events
 │       └── <dataset>/batch_id=<the same>/<dataset>.csv|.jsonl + _manifest.json
 ├── test-lake/               a scratch lake for the dirty test files (raw, processed, rejected): never the real one
@@ -49,7 +51,7 @@ data/
 | Layer | Also called | What it holds | Written by | Phase |
 | --- | --- | --- | --- | --- |
 | `lake/raw/` | Bronze | Data exactly as it arrived, byte for byte, one folder per ingestion batch, with a manifest (source, rows, SHA-256, schema findings, run_id) | the extractors | B2, B3 |
-| `lake/processed/` | Silver | The same datasets cleaned: typed per the catalog, cities standardised (R10), missing order amounts rebuilt (R09), duplicates removed (R08), every row carrying its run_id | the cleaning jobs | B5 |
+| `lake/processed/` | Silver | The same datasets cleaned: typed per the catalog, cities standardised (R10), missing order amounts rebuilt (R09), duplicates removed (R08), every row carrying its run_id; Parquet from B8 | the cleaning jobs | B5, B8 |
 | `lake/rejected/` | Quarantine | Rows that broke a rule, with their raw values plus `rule_id`, `reject_code`, `reject_reason`, `source_file`, `source_row`, `run_id`, `rejected_at`, so nothing is dropped silently | the cleaning jobs | B5 |
 | `lake/analytics/` | Gold | Joined data, the star schema and precomputed aggregates for reports (listed above), as Parquet | the transformation (B6) and aggregation (B7) jobs | B6, B7 |
 
@@ -94,8 +96,11 @@ too. They are not enforced by the filesystem; tests and code review keep to them
    since it only grows (rule 1). The cleaning jobs (B5) name the partition after the newest raw
    batch they read, `batch_id=…`, not after their own run: a run_id is new on every run, so a
    partition named after it could never be "the same partition" on a rerun. The run that wrote
-   it is in the manifest and in every row. A newer raw batch gives a new partition beside the old
-   one; the newest partition is the current truth.
+   it is in the manifest and in every row. From B8, processed/ and analytics/ hold the **current
+   build** of each dataset only: publishing the build from a newer raw batch removes the previous
+   one (rejected/ still keeps a partition per batch). Each build is a full snapshot made from raw,
+   which keeps every batch, so an earlier build can always be made again; and a query over
+   `<dataset>/**/*.parquet` can never count two builds at once.
 
 ## Data flow
 
@@ -139,9 +144,9 @@ too. They are not enforced by the filesystem; tests and code review keep to them
 | --- | --- | --- | --- |
 | Extraction | Plain Python, SQLAlchemy 2 (sync, PyMySQL), httpx | the same | Extraction is I/O, not computation: streaming rows to a file needs no cluster |
 | Cleaning and transformation | PySpark 3.5 (`local[*]`, Java 17), from B5 | the same code on AWS Glue or EMR | Rules over a million-plus events and joins across datasets; the same code runs on a laptop and on a cluster |
-| Querying | (none yet) | DuckDB locally, Athena on AWS, from B8 | SQL straight over the lake's files, with no warehouse to load |
+| Querying | DuckDB (`python -m pipeline.query`), from B8 | Athena | SQL straight over the lake's files, with no warehouse to load |
 | Storage | The local filesystem (`data/lake/`) | S3 | The layout (`layer/dataset/partition=…/`) is the same as S3 object keys, so the move only changes the root |
-| File formats | As received (CSV, JSON, JSONL) in raw; CSV and JSON lines in processed and rejected; Parquet (Snappy) in analytics | Parquet in processed too | Columnar, compressed, typed: much faster to query |
+| File formats | As received (CSV, JSON, JSONL) in raw; Parquet (Snappy) in processed and analytics, large tables partitioned by month (B8); CSV and JSON lines in rejected | the same | Columnar, compressed, typed: much faster to query ([`performance.md`](performance.md)) |
 | Orchestration | A CLI runner (`docker compose run … python -m …`) | Glue Workflows or Step Functions | Each job is already one command with an exit code, which a scheduler can call |
 | Metadata | `pipeline/catalog/schemas.yaml` | the Glue Data Catalog | The same idea: a table's schema and location, kept apart from its data |
 
@@ -455,3 +460,97 @@ Business dates are Indian dates: the shop is in India, and an order at 23:30 IST
 day, even though in UTC (how every timestamp is stored) it is still 18:00 the same day, and an
 order at 00:15 IST is 18:45 UTC the day before. Timestamps stay UTC everywhere; only the
 `sale_date` / `payment_date` / `date_key` derived from them use Asia/Kolkata.
+
+## File formats: why Parquet (phase B8)
+
+The lake keeps three kinds of file, each for a reason:
+
+| Layer | Format | Why |
+| --- | --- | --- |
+| raw | as received: CSV, JSON, JSON lines | Rule 1: raw is the source exactly as it came, byte for byte |
+| rejected | CSV or JSON lines, as the source was | The failed rows' raw text, for a person to read and fix; no types to keep |
+| processed, analytics | Parquet, Snappy | Read again and again, by Spark and by SQL engines |
+
+Parquet is **columnar**: a query reads only the columns it names, and similar values stored
+together compress well. It is **typed and self-describing**: the schema (decimal(12,2), timestamp,
+boolean) is in the file, so nothing has to guess or re-parse types, which a CSV reader does on
+every read. Files carry **statistics** (each block's minimum and maximum per column), so a filter
+can skip blocks. And it is the common format of the tools RetailHub uses or will use: Spark,
+DuckDB, pandas, Athena, Glue and Redshift Spectrum all read it natively. On this data Parquet is
+about a tenth of the size of the same rows as CSV (processed events: 455 MB of raw JSON lines,
+30 MB of Parquet), and faster to read. ORC did as well in the comparison; Parquet's wider support
+decides it. **Snappy** is the codec: it compresses less than Gzip or Zstd but decompresses
+fastest, and analytics data is read far more often than written. The measurements are in
+[`performance.md`](performance.md).
+
+Timestamps are written as standard Parquet microsecond timestamps in UTC
+(`spark.sql.parquet.outputTimestampType = TIMESTAMP_MICROS`), not Spark's older INT96, so every
+reader sees the same instant. Reading and writing are in one place, `pipeline/common/storage.py`:
+write to a staging folder, count the rows back from the files with DuckDB (not with Spark, which
+wrote them), compare with what the job expected, then rename into place.
+
+## Partitioning and partition pruning (phase B8)
+
+The large datasets are split into folders by month, Hive-style, with the value in the folder name:
+
+```
+analytics/enriched-orders/
+├── _manifest.json                       batch_id, rows, files, partition_by, run_id, checks
+└── order_year=2026/
+    ├── order_month=9/part-….snappy.parquet     1,505 order lines
+    ├── order_month=10/part-….snappy.parquet    6,769
+    ├── order_month=11/part-….snappy.parquet    8,359
+    └── order_month=12/part-….snappy.parquet    3,929
+```
+
+| Dataset | Partition columns |
+| --- | --- |
+| `processed/events` | `event_year`, `event_month` (from `event_timestamp`) |
+| `analytics/enriched-orders`, `analytics/star-schema/fact_sales` | `order_year`, `order_month` (from `order_timestamp`) |
+| `analytics/daily-sales` | `year`, `month` (from `sale_date`) |
+| `analytics/payment-analysis` | `year`, `month` (from `payment_date`) |
+| `analytics/monthly-sales` | `sale_year` |
+
+The months are IST months, like every business date here, so a query's month and an aggregate's
+month always agree. The dimensions and the other small tables are not partitioned: they are read
+whole every time, and splitting a few hundred rows would only add files. The setting is
+`partition_by` (and `partition_source`, the column the year and month come from) in the catalog;
+the write step adds the columns and calls Spark's `partitionBy()`. The cleaning, join and
+aggregation logic is the same as before.
+
+A partitioned dataset has **no `batch_id` folder**: date folders inside batch folders would
+multiply the number of small files, and a query on one month would still open every batch. The
+batch is in the manifest and in a `batch_id` column in every row. The others keep
+`<dataset>/batch_id=<B>/`.
+
+**Partition pruning** is what the folders buy. A query that filters on the partition columns
+(`WHERE order_year = 2026 AND order_month = 11`) lets the engine pick the matching folders from
+their names and never open the others: one file of four here. A filter on another column, even
+one that means the same thing (`date_trunc('month', order_timestamp) = …`), cannot prune, because
+the engine would have to read the files to know. Athena does the same on S3, and bills by the
+bytes it scans, so on AWS pruning is cost as well as speed. Month is the right size for this
+data: a day would give folders of about 200 order lines, where opening a file costs more than
+reading it.
+
+## DuckDB: the local Athena (phase B8)
+
+Athena is SQL over files in S3: no database to load, a table is a folder of Parquet, and it
+prunes Hive partitions. **DuckDB** does the same locally, in-process, for free:
+
+```sql
+SELECT sale_date, total_revenue
+FROM read_parquet('data/lake/analytics/daily-sales/**/*.parquet')
+WHERE year = 2026 AND month = 11;
+```
+
+`pipeline/query/duckdb_engine.py` opens an in-memory DuckDB session over the lake and makes each
+processed and analytics dataset a view under its catalog name (`daily_sales`, `fact_sales`,
+`customers`, …). The session time zone is Asia/Kolkata, so a timestamp cast to a date gives the
+shop's date. `python -m pipeline.query` is the shell (or runs a `.sql` file or a statement), and
+`data-platform/sql/` holds the sample reports (revenue, products, customers, payments), each
+written against `read_parquet()` paths so the same SQL runs in the DuckDB CLI on the host, in the
+container, or with the paths changed to `s3://…`, in Athena.
+
+Spark and DuckDB divide the work: Spark builds the lake (cleaning rules over a million events,
+joins, the checks); DuckDB answers questions about it in milliseconds, without starting a JVM.
+

@@ -197,9 +197,10 @@ docker compose run --rm pipeline python -m pipeline.cleaning                    
 docker compose run --rm pipeline python -m pipeline.transformation                            # processed/ → analytics/: joins, star schema
 docker compose run --rm pipeline python -m pipeline.aggregation                               # analytics/: sales, payments, inventory
 docker compose run --rm pipeline python -m pipeline --all                                     # clean → join → aggregate
+docker compose run --rm pipeline python -m pipeline.query                                     # SQL shell (DuckDB) over the lake
 ```
 
-The lake's layers and rules are described in [`docs/architecture.md`](docs/architecture.md).
+The lake's layers and rules are described in [`docs/architecture.md`](docs/architecture.md); formats, partitioning and the benchmark in [`docs/performance.md`](docs/performance.md).
 
 It reads MySQL as `pipeline_reader`, a user that can only `SELECT`. New databases create it from
 `PIPELINE_DB_PASSWORD` in `.env`; on an existing one, run
