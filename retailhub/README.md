@@ -3,11 +3,16 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Status:** the website (phases A0–A8) is complete. The data platform (phase B) has started: B1 (source files) and B2 (extractors) are done.
+**Status:** complete. The website (phases A0–A8) and the data platform (phases B1–B12) are done: extraction,
+a Bronze/Silver/Gold lake on Parquet, PySpark cleaning and joins, a star schema, aggregates, DuckDB SQL,
+quality checks and monitoring, incremental loads, and an admin dashboard that reads the lake.
 
 - [Setup](#setup)
 - [Architecture](#architecture)
+- [The whole project, end to end](#the-whole-project-end-to-end)
 - [Testing and CI](#testing-and-ci)
+- [Technologies](#technologies)
+- [What I learned](#what-i-learned)
 - [Screenshots](#screenshots)
 - Reference: [docs/DATABASE.md](docs/DATABASE.md) (tables and rules), [docs/SIMULATOR.md](docs/SIMULATOR.md) (traffic simulator), [docs/architecture.md](docs/architecture.md) (data platform design)
 
@@ -150,6 +155,8 @@ Log in as `admin@example.com` and open http://localhost:5173/admin.
 | Coupons | Create and edit (codes are never deleted, switch them off); uses, discount given and revenue per coupon |
 | Analytics | For any IST date range up to a year: sales by day, category and payment method, top products, customer cohorts, cart outcomes (including recovered carts), coupons, and search: top queries, searches with no results, click-through and search-to-purchase |
 | Reports | Download any table as CSV, optionally for a date range on `created_at` or `updated_at` (password hashes are never exported) |
+| Data platform | The data lake's Gold layer, read with DuckDB (phase B12): total revenue, orders, average order value and payment success, revenue per day or month, top products and customers, payment methods, stock alerts, and the last pipeline run. As of the last run, not live |
+| Pipeline | The last 10 pipeline runs from the audit trail, each with its stages, and rejected rows by rule |
 
 Revenue everywhere leaves out cancelled and refunded orders. A cart is marked
 abandoned after 30 minutes without a change (a background task in the API checks
@@ -196,7 +203,8 @@ docker compose run --rm pipeline python -m pipeline.catalog.validate            
 docker compose run --rm pipeline python -m pipeline.cleaning                                  # raw → processed/ + rejected/ (PySpark)
 docker compose run --rm pipeline python -m pipeline.transformation                            # processed/ → analytics/: joins, star schema
 docker compose run --rm pipeline python -m pipeline.aggregation                               # analytics/: sales, payments, inventory
-docker compose run --rm pipeline python -m pipeline --all                                     # clean → join → aggregate
+docker compose run --rm pipeline python -m pipeline --all                                     # clean → join → aggregate, with checks
+docker compose run --rm pipeline python -m pipeline --all --mode incremental                  # only what changed (watermarks)
 docker compose run --rm pipeline python -m pipeline.query                                     # SQL shell (DuckDB) over the lake
 ```
 
@@ -208,6 +216,32 @@ It reads MySQL as `pipeline_reader`, a user that can only `SELECT`. New database
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.
+
+## The whole project, end to end
+
+From an empty machine to the dashboard, everything local and free:
+
+```bash
+cd retailhub
+cp .env.example .env                                   # set the passwords (PIPELINE_DB_PASSWORD too)
+docker compose up --build -d                           # MySQL, Redis, Meilisearch, API, website
+docker compose exec backend python -m commands.seed_catalog                   # accounts, catalogue, search index
+docker compose exec backend python -m commands.simulate_traffic --days 90 --users 500 --orders-per-day 50-200   # ~1 hour
+docker compose build pipeline                          # the PySpark + DuckDB image
+docker compose run --rm pipeline python -m pipeline --all --mode auto --source mysql   # MySQL → raw → processed → analytics, checks
+docker compose run --rm -T pipeline python -m pipeline.query --file sql/revenue_analysis.sql             # SQL over the lake
+```
+
+Then log in as `admin@example.com` and open http://localhost:5173/admin/data-platform. Every
+later run of the same pipeline command is incremental: it lands and processes only what changed.
+
+```
+ Website → MySQL → Extractor (read-only, watermark) → Raw (Bronze) → Cleaning (PySpark) → Processed (Silver, Parquet)
+   → Joins + star schema → Analytics (Gold, partitioned Parquet) → DuckDB → FastAPI /api/v1/analytics → Admin dashboard
+```
+
+The design of each step is in [`docs/architecture.md`](docs/architecture.md); the pipeline's commands in
+[`data-platform/README.md`](data-platform/README.md).
 
 ## Testing and CI
 
@@ -266,6 +300,41 @@ If you change them later, run `docker compose down -v` first.
 - If you add a frontend package, rebuild the container so its own `node_modules` gets it:
   `docker compose up -d --build frontend`.
 
+## Technologies
+
+| Area | Used |
+| --- | --- |
+| Website | React 18, TypeScript, Vite, Tailwind CSS v4, React Router 7, TanStack Query, Zustand, Zod, Recharts, lucide-react, Vitest, Testing Library, Playwright |
+| API | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 (async), aiomysql, Alembic, PyJWT, bcrypt, DuckDB (reads the lake) |
+| Data stores | MySQL 8.4, Redis 8, Meilisearch |
+| Data platform | PySpark 3.5 (Java 17), Parquet (Snappy), Hive-style partitions, DuckDB, pandas, PyYAML schema catalog, ORC and Avro (benchmark only) |
+| Quality and operations | Custom data quality checks, structured JSON logs, audit trail, retry, watermarks, idempotent writes (stage → count → swap) |
+| Tooling | Docker Compose, GitHub Actions, ruff, mypy, ESLint, pytest |
+
+All of it is open source and runs on one machine; no cloud account or paid service is needed.
+
+## What I learned
+
+- **Keep the raw data.** Landing every batch unchanged (Bronze) meant a bug in cleaning was never
+  a lost day: fix the rule, run again from raw/.
+- **Reconcile everything.** input = valid + rejected + duplicates, checked from the files written,
+  caught real bugs that "the job finished" would have hidden. A number is only right if two
+  independent paths agree on it (Spark's aggregates and DuckDB's SQL, to the paisa).
+- **One definition of revenue.** Writing R14 once and applying it everywhere stopped four
+  reports from disagreeing about the same month.
+- **Idempotency makes failure cheap.** Staging, counting back and swapping in, plus a merge on the
+  business key, mean any run can be repeated, so retries, `--from` and incremental reruns are safe.
+- **Move the watermark last.** An incremental load is only safe if the watermark moves after the
+  whole run succeeds; otherwise a failure silently skips data.
+- **Columnar formats and partitions matter.** 455 MB of JSON lines became 30 MB of Parquet, and a
+  month filter opens one file in four. On S3 and Athena that is cost, not just speed.
+- **The lake can be the warehouse.** DuckDB reads the Gold Parquet in-process, so the dashboard
+  needed no second database and no load step.
+- **Polling CDC is simple but has edges:** it misses deletes and trusts `updated_at`; log-based CDC
+  (Debezium on the binlog) is the next step when that matters.
+
 ## Screenshots
 
-_Coming soon._
+_To add:_ `docs/screenshots/` — the shop's home page, a product page, checkout, the admin
+dashboard, **Data platform** (`/admin/data-platform`) and **Pipeline** (`/admin/pipeline`).
+Take them after `python -m pipeline --all` so the data-platform pages have data.

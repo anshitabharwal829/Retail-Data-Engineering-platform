@@ -696,3 +696,231 @@ Running the pipeline twice on the same raw data gives the same outputs, row for 
 compares every processed and analytics dataset). Each output replaces the build before it; nothing
 is appended twice. On AWS this is what lets a Step Functions or Airflow task be retried safely.
 
+## Incremental loading and CDC (phase B11)
+
+A full run reads every raw batch and rebuilds processed/ from scratch. That is simple and always
+right, but it does work in proportion to all the data ever landed, not to what changed. An
+incremental run does work in proportion to the change: on the real data, after a simulated day of
+changes, cleaning read 20 rows instead of about 1.2 million (7 customers, 3 products, 10 order
+lines), and the next run, with no changes, read 0 and gave the same output.
+
+### The watermark store
+
+`<lake>/state/watermarks.json` (`pipeline/incremental/watermark.py`) records, per dataset, how far
+processing has got:
+
+```json
+"orders": {
+  "last_watermark": "2026-12-28T12:37:40.000000Z",
+  "last_batch": "ingest_date=2026-12-28/batch_id=20261228T123801Z-e6d5536a",
+  "last_run_id": "20261228-123954-778a16a6",
+  "last_run_at": "2026-12-28T12:39:57.845461Z",
+  "rows_processed": 0,
+  "mode": "unchanged"
+}
+```
+
+(After a run that found nothing new: the watermark stays, the run that checked is recorded.)
+
+`last_watermark` is the newest `updated_at` in processed/; `last_batch` the newest raw batch read.
+
+- **No watermark** (the first run, or after `--reset-watermarks`): a full load, which then saves one.
+- **A watermark:** read only the raw batches landed after `last_batch`, and of their rows only those
+  with `updated_at > last_watermark`. The MySQL extractor asks the database for the same rows:
+  `WHERE updated_at > :watermark` (for orders, the greatest `updated_at` of the order and its
+  items, which the export query already computes).
+- **It moves last.** The runner saves the new watermarks only after every stage and every check
+  has passed. A run that fails anywhere leaves them where they were, so the next run reads the
+  same records again. That is safe because of the merge below.
+- **Atomic.** The file is written to a temporary file and renamed: a crash leaves the old store or
+  the new one, never half of each.
+
+`--mode auto` is full on a lake without a store and incremental after that, so the same command
+works the first day and every day after.
+
+### Merging into processed/: partition overwrite with deduplication
+
+For each dataset with something new, cleaning (`BaseCleaner.run(..., since=watermark)`):
+
+1. reads the new raw rows (after the watermark);
+2. cleans them with exactly the rules of a full run (rejects go to rejected/ as usual);
+3. reads the current processed build;
+4. unions existing + new;
+5. keeps one row per business key, the latest `updated_at` winning (on a tie the existing row
+   stays, so a redelivered row changes nothing, not even its `run_id`);
+6. writes the result as the new build (staged, counted back, then swapped in).
+
+Step 5 makes the merge idempotent: reading the same records twice gives the same output.
+The reconciliation splits in two. For the batch, input = valid + rejected + duplicates still
+holds. For the merge, `merged_output = new_valid + updated + unchanged` is checked against the
+rows counted back from the files. The run logs both:
+`incremental: 10 read, 10 new, 0 updated, 20,562 unchanged → 20,572 rows`.
+
+### Then rebuild what is downstream
+
+Joins, the star schema and the aggregates are rebuilt from the whole of processed/ on every run.
+Only cleaning is incremental. This is the simple, correct choice: a customer who moves city must
+show the new city on every one of their orders in enriched-orders, not just the new ones, and a
+new order changes its day's sales, its month, its product's and its customer's totals. Rebuilding
+the Gold layer here takes about 40 seconds.
+
+A truly incremental Gold layer would recompute only the affected partitions: the days and months
+of the new orders, the products and customers they touch, the enriched orders of changed
+customers and products. That is an optimisation for when the rebuild gets slow, not built yet. A
+cheaper first step would be to skip the rebuild entirely when cleaning found nothing new.
+
+### Ingestion modes
+
+```bash
+python -m pipeline.ingestion --mode full|incremental|auto [--source files|mysql]
+python -m pipeline --all --mode incremental --source mysql     # land, then process, in one run
+```
+
+- **MySQL:** a real incremental read, with the pipeline's watermark (above).
+- **Files:** a file cannot be asked for "rows changed since". Timestamped increments next to the
+  export (`orders_20261228T120000Z.csv` beside `orders.csv`) land as incremental batches, each
+  once. The export file itself is overwritten by every export, so it lands only if it changed (a
+  different SHA-256), and then whole: there is no way to read only the new rows of an overwritten
+  CSV. That is a full re-read of the source, but the work after it stays incremental, because
+  cleaning keeps only the rows with `updated_at` after the watermark.
+
+`python -m pipeline.incremental.simulate_changes --lake-dir data/lake --seed 42` simulates a day
+in the shop as incremental raw batches: 5 customers move city, 3 products cost 10% more, 10 new
+orders by existing customers for existing products, 2 new customers.
+
+### This is CDC: change data capture by polling
+
+CDC means capturing the changes in a source system (inserts, updates, deletes) instead of copying
+all of it each time.
+
+- **Polling-based CDC** (what this pipeline does): ask for `WHERE updated_at > watermark` on a
+  schedule. It works with any database and a read-only user, and needs nothing installed next to
+  the database. It catches inserts and updates. Its limits:
+  - **It misses deletes.** A deleted row simply stops appearing. The shop never deletes (it
+    deactivates, which changes `updated_at`), so nothing is lost here; but a hard delete in MySQL
+    would stay in the lake forever. The usual fixes are soft deletes in the source, or a periodic
+    full compare of the keys.
+  - **Polling lag.** A change is seen at the next run, not when it happens.
+  - **It trusts `updated_at`.** A change that does not touch `updated_at` is invisible, and a
+    transaction that commits after a run with an `updated_at` from before it is skipped (fix:
+    re-read a small overlap window; the merge drops the repeats).
+  - **Late events.** An event that arrives days late with an old timestamp is older than the
+    watermark and skipped by an incremental run (a full run picks it up).
+- **Log-based CDC** (what production systems use): read the database's own transaction log
+  (MySQL's binlog, Postgres's WAL) with a tool such as Debezium or Maxwell, usually into Kafka.
+  Every insert, update and delete arrives within seconds, in commit order, without querying the
+  tables. It needs more access (replication privileges, row-based binlog) and more
+  infrastructure. It is the natural next step, not built here.
+
+Polling fits this project: the stack already has a read-only MySQL user, the pattern is easy to
+see and test, and it handles the shop's inserts and updates correctly.
+
+## Slowly changing dimensions: SCD Type 2 (designed, not built)
+
+`dim_customer` today is **SCD Type 1**: one row per customer, overwritten when they change.
+When a customer moves from Mumbai to Pune, every one of their past orders now reports Pune, and
+"revenue by city in October" changes after the fact. Sometimes that is what you want (the
+customer's current city); often it is not (where the sale happened).
+
+**SCD Type 2** keeps history: a change closes the old row and opens a new one.
+
+```
+customer_key | customer_id | customer_name | city   | valid_from          | valid_to            | is_current
+1            | 3           | Charu Customer| Mumbai | 2026-03-06T18:30:00 | 2026-12-15T10:30:00 | false
+520          | 3           | Charu Customer| Pune   | 2026-12-15T10:30:00 | NULL                | true
+```
+
+How it would be built here:
+
+1. Only tracked columns open a new version (city, state, pincode); others (a phone number)
+   overwrite the current row (Type 1 for those columns).
+2. On each run, compare processed/customers with the current rows of dim_customer by
+   `customer_id`. For a customer whose tracked columns changed: set the current row's `valid_to`
+   to the change's `updated_at` and `is_current = false`, and add a row with a new
+   `customer_key`, `valid_from` = that time, `valid_to = NULL`, `is_current = true`. New
+   customers get a first row.
+3. Facts join on the natural key and the time:
+   `order_timestamp >= valid_from AND (order_timestamp < valid_to OR valid_to IS NULL)`, so each
+   order line gets the key of the version that was current when it was placed.
+4. Reports choose: join `is_current` rows for "today's view", or the fact's own key for "as it
+   was".
+
+The dimension then depends on its own past (it can no longer be rebuilt from processed/ alone,
+which keeps only the latest version), so it would be stored like the watermarks: a table that a
+run reads, extends and writes back, with the same staging and swap.
+
+## Analytics API and dashboard (phase B12)
+
+The Gold layer is meant to be read. The backend reads it in place, with DuckDB, and the admin
+pages show it:
+
+```
+data/lake/analytics/*.parquet ──► DuckDB (in the API process) ──► /api/v1/analytics/* ──► React: Data platform, Pipeline monitor
+data/lake/logs/latest_run.json, audit.jsonl ─────────────────────┘
+```
+
+- **No loading step.** The API runs SQL over `read_parquet('/data/lake/analytics/…/**/*.parquet')`
+  (`backend/app/services/lake.py`). No second database, no ETL into MySQL: the Parquet files are
+  the warehouse, as they would be for Athena in S3.
+- **Cached for 5 minutes** (`LAKE_CACHE_SECONDS`): the files only change when the pipeline runs.
+  The dashboard's TanStack Query cache uses the same 5 minutes.
+- **An empty lake is not an error**: the lists come back empty with `X-Lake-Status` saying why,
+  and the pages say "run the pipeline".
+- **Admin only**, like the rest of the admin API.
+
+| Endpoint | From |
+| --- | --- |
+| `GET /api/v1/analytics/revenue/daily?start_date=&end_date=&days=30` | daily-sales (default: the last 30 days of the data) |
+| `GET /api/v1/analytics/revenue/monthly` | monthly-sales, with month-over-month growth |
+| `GET /api/v1/analytics/products/top?limit=10&by=revenue\|quantity` | product-performance |
+| `GET /api/v1/analytics/customers/top?limit=10` | customer-analysis (no email addresses) |
+| `GET /api/v1/analytics/payments/summary` | payment-method-summary |
+| `GET /api/v1/analytics/inventory/alerts` | low-stock-alerts, emptiest first |
+| `GET /api/v1/analytics/pipeline/status` | logs/latest_run.json |
+| `GET /api/v1/analytics/pipeline/runs?limit=10` | logs/audit.jsonl, newest first, with stages |
+| `GET /api/v1/analytics/pipeline/rejections` | the processed manifests: rows in and out, rejects by rule |
+
+The prefix is `/api/v1/analytics` like every other route of the API (the prompt's `/api/analytics`
+plus the version). The admin's existing **Analytics** page (phase A6) still reads MySQL live; the
+new **Data platform** page reads the lake as of the last run, and **Pipeline** lists the runs.
+
+## Batch and streaming (not built)
+
+Everything here is batch: the pipeline runs, reads what landed, and the dashboard is as fresh as
+the last run. A streaming path for the website events would put Kafka between the site and the
+lake (a producer publishes each event to a `website-events` topic; a consumer applies the same
+cleaning rules and writes small Parquet files every few seconds). The trade-off:
+
+| | Batch (built) | Streaming (not built) |
+| --- | --- | --- |
+| Freshness | as of the last run | seconds |
+| Cost and moving parts | a container that runs and stops | a broker and consumers running all the time |
+| Late and duplicate data | the next run, and R08 deduplication, handle them | watermarks and windows in the stream processor |
+| Reprocessing | run again from raw/ | replay the topic, or fall back to batch |
+| Right for | daily reports, aggregates, the star schema | live dashboards, alerts, fraud checks |
+
+For a shop this size, a nightly (or hourly) incremental batch is enough; streaming would be worth
+it for live stock alerts or fraud detection.
+
+## The whole system
+
+```
+ Shopper ──► React site ──► FastAPI ──► MySQL (source of truth)
+                                            │
+             ┌──────────────────────────────┤ read-only user (pipeline_reader)
+             │ export files (B1)            │ incremental extract: WHERE updated_at > watermark (B2, B11)
+             ▼                              ▼
+        data/exports/ ──► file ingestion ──► raw/ (Bronze: every batch as it arrived)
+                                              │ cleaning, PySpark: rules R01–R12, rejects, dedup; incremental merge (B5, B11)
+                                              ▼
+                                   processed/ (Silver, Parquet) + rejected/
+                                              │ joins and star schema (B6)
+                                              ▼
+                                   analytics/ (Gold, partitioned Parquet): enriched orders, facts, dimensions,
+                                              │ daily/monthly sales, products, customers, payments, inventory (B7, B8)
+                                              │ quality checks after every stage; logs, audit, watermarks (B10, B11)
+                                              ▼
+                               DuckDB ──► SQL reports, sample results (B8, B9)
+                                  └─────► FastAPI /api/v1/analytics ──► admin Data platform and Pipeline pages (B12)
+```
+

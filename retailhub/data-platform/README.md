@@ -73,6 +73,15 @@ docker compose run --rm pipeline python -m pipeline --all --raw-dir /data/test-l
 docker compose run --rm pipeline python -m pipeline --from transformation
 docker compose run --rm pipeline python -m pipeline --from quality
 
+# Incremental (B11): only what changed since each dataset's watermark (data/lake/state/watermarks.json)
+docker compose run --rm pipeline python -m pipeline --all --mode incremental
+docker compose run --rm pipeline python -m pipeline --all --mode auto                    # full the first time, then incremental
+docker compose run --rm pipeline python -m pipeline --all --mode auto --source mysql     # land from MySQL first, then process
+docker compose run --rm pipeline python -m pipeline --reset-watermarks                   # the next run is a full load
+docker compose run --rm pipeline python -m pipeline.ingestion --mode incremental --source files   # only land (never moves watermarks)
+# A simulated day of changes (5 customers move, 3 prices up 10%, 10 new orders, 2 new customers) as incremental raw batches
+docker compose run --rm pipeline python -m pipeline.incremental.simulate_changes --lake-dir /data/lake --seed 42
+
 # SQL over the lake with DuckDB (B8): an interactive shell, a .sql file, or one statement
 docker compose run --rm pipeline python -m pipeline.query
 docker compose run --rm -T pipeline python -m pipeline.query --file sql/revenue_analysis.sql
@@ -130,8 +139,11 @@ pipeline/
 │   └── data_quality.py    DataQualityCheck, CheckResult: 18 checks after cleaning, joins, aggregates (B10)
 ├── benchmarks/
 │   └── format_comparison.py  formats, codecs and partition pruning, measured (docs/performance.md)
-├── runner.py              the run: stages, checks, retry, audit record, summary (B10)
-├── __main__.py            python -m pipeline --all | --from <stage>
+├── runner.py              the run: stages, checks, retry, audit record, summary (B10); modes and watermarks (B11)
+├── __main__.py            python -m pipeline --all | --from <stage> | --reset-watermarks [--mode] [--source]
+├── incremental/
+│   ├── watermark.py       WatermarkStore: <lake>/state/watermarks.json, saved only when a run succeeds (B11)
+│   └── simulate_changes.py  a day of changes in the shop, as incremental raw batches (B11)
 ├── common/
 │   ├── spark.py           the local SparkSession
 │   ├── storage.py         Parquet layout: partitions, stage → count back → commit, read_rows()
@@ -148,6 +160,7 @@ pipeline/
 │   ├── landing.py         batch paths, manifests, checksums
 │   └── report.py          the summary table
 ├── ingestion/
+│   ├── __main__.py        python -m pipeline.ingestion --mode full|incremental|auto --source files|mysql (B11)
 │   ├── file_ingestion.py  exported files → lake/raw
 │   ├── mysql_extractor.py MySQL → lake/raw, full or incremental
 │   └── api_extractor.py   catalogue API → lake/raw (optional path)
@@ -275,6 +288,37 @@ A job that fails with a transient error (Spark out of memory, an I/O error) is t
 after 5 seconds. The checks, the retry, the audit record and `--from` are explained in
 [`docs/architecture.md`](../docs/architecture.md#monitoring-and-reliability-phase-b10).
 
+## Incremental runs (B11)
+
+The first run (or `--mode auto` on a new lake) is a full load and saves a watermark per dataset:
+the newest `updated_at` processed and the newest raw batch read. After that, `--mode incremental`
+reads only the raw batches landed since, and of them only the rows changed after the watermark;
+cleans them with the same rules; and merges them into processed/ by business key (the latest
+`updated_at` wins). Joins and aggregates are then rebuilt from the whole of processed/, so a
+change reaches every report. The watermarks move only when the whole run succeeds; after a
+failure, the next run reads the same records again, and the merge makes that harmless.
+
+On the current data, after `simulate_changes --seed 42`:
+
+```
+  incremental: 7 read, 2 new, 5 updated, 514 unchanged → 521 rows     (customers)
+  incremental: 3 read, 0 new, 3 updated, 207 unchanged → 210 rows     (products)
+  incremental: 10 read, 10 new, 0 updated, 20,562 unchanged → 20,572 rows   (orders)
+```
+
+A second incremental run reads 0 rows and produces the same output. Export files are overwritten
+by each export, so file ingestion re-lands a changed file whole (there is no "new rows only" in an
+overwritten CSV); cleaning still reads only its changed rows. Deletes are not seen (polling CDC).
+The design, its limits and log-based CDC are in
+[`docs/architecture.md`](../docs/architecture.md#incremental-loading-and-cdc-phase-b11).
+
+## The dashboard (B12)
+
+The admin site reads the Gold layer with DuckDB: log in as admin and open **Data platform**
+(`/admin/data-platform`: revenue, products, customers, payments, stock alerts, the last run) and
+**Pipeline** (`/admin/pipeline`: the last 10 runs, their stages, rejects by rule). It shows the lake
+as of the last run; run the pipeline and the pages update within 5 minutes (the API's cache).
+
 ## Troubleshooting
 
 | You see | It means | Do |
@@ -285,6 +329,8 @@ after 5 seconds. The checks, the retry, the audit record and `--from` are explai
 | `quality failed in job data_quality: N error-severity check(s) failed: <names> (…)` | the data broke a rule after it was published | look up the check's `details` in `audit.jsonl` / `latest_run.json` |
 | `!` before a check, run still `SUCCESS` | a warning: worth a look, but it did not stop the run (`✗` is a failed error check) | e.g. `daily_sales_has_no_gaps` lists the missing days |
 | `transient error, retrying in 5 s` | Spark ran out of memory or an I/O call failed | if it fails twice, raise `SPARK_DRIVER_MEMORY` or free disk space |
+| `Watermarks:  not moved` in the summary | an incremental run failed: the watermarks stayed where they were | fix it and run again: the same records are read again (and merged once) |
+| an incremental run reads 0 rows though data changed | nothing landed after the watermark's batch, or the rows' `updated_at` is not newer | land the data first (`--source files\|mysql`), or `--reset-watermarks` for a full load |
 | `PermissionError: /data/...` | the container user (uid 1000) cannot write to `./data` | `sudo chown -R 1000 data/`, or set `DATA_DIR` |
 
 To read one run's log: `jq -c 'select(.level != "INFO")' data/lake/logs/<run_id>.jsonl`; the last
