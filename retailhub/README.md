@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Status:** the website (phases A0–A8) is complete. Next comes the data platform (phase B).
+**Status:** the website (phases A0–A8) is complete. The data platform (phase B) has started: B1, the source files, is done.
 
 - [Setup](#setup)
 - [Architecture](#architecture)
@@ -170,6 +170,20 @@ Every simulated shopper can log in with `SEED_PASSWORD`. A legacy order CSV with
 date formats is written to `backend/exports/`. What it creates, and the mess it adds on
 purpose, is described in [docs/SIMULATOR.md](docs/SIMULATOR.md).
 
+### Pipeline source files (phase B1)
+
+The data platform reads six files exported from the database. Columns, keys and business rules
+(R01–R11) are in [docs/data-dictionary.md](docs/data-dictionary.md).
+
+```bash
+docker compose exec backend python -m scripts.export_data                    # data/exports/: 6 files, then a consistency check
+docker compose exec backend python -m scripts.generate_dirty_data --dirty-rate 0.05 --seed 42   # data/dirty/ + answer_key.json
+docker compose exec backend python -m scripts.verify_exports --input-dir /data/dirty           # see what the dirty files break
+```
+
+`data/` is on your machine (mounted at `/data` in the backend) and git ignores it. The export
+takes about 2 minutes; `events.jsonl` is about 450 MB.
+
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.
 
@@ -209,7 +223,8 @@ After changing `frontend/package.json` or `frontend/vite.config.ts`, run
 `docker compose up -d --build frontend`. After changing `backend/requirements*.txt`, run
 `docker compose up -d --build backend`.
 
-See [docs/DATABASE.md](docs/DATABASE.md) for the tables and the price and stock rules.
+See [docs/DATABASE.md](docs/DATABASE.md) for the tables and the price and stock rules, and
+[docs/SECURITY.md](docs/SECURITY.md) for the security headers and the latest dependency audit.
 
 Tests use their own database (`retailhub_test`), Redis database 15 and search index `products_test`, so they
 never touch your development data. That database is created the first time

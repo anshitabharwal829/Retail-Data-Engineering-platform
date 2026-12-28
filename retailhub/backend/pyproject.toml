@@ -19,11 +19,11 @@ ignore = [
 "commands/simulator/products.py" = ["E501"]  # the product vocabulary table
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "commands", "tests"]
+known-first-party = ["app", "commands", "scripts", "tests"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["app", "commands"]
+files = ["app", "commands", "scripts"]
 plugins = ["pydantic.mypy"]
 ignore_missing_imports = true
 check_untyped_defs = true
@@ -35,7 +35,7 @@ no_implicit_optional = true
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["app", "commands"]
+source = ["app", "commands", "scripts"]
 omit = ["alembic/*"]
 
 [tool.coverage.report]

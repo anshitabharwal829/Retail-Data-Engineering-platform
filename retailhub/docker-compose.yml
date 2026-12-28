@@ -57,6 +57,7 @@ services:
       DEV_MODE: "true"
       TRUSTED_PROXY_HOPS: "1"  # the Vite dev server forwards the browser's address
       ENABLE_HSTS: ${ENABLE_HSTS:-false}
+      DATA_DIR: /data
       SEED_PASSWORD: ${SEED_PASSWORD:-}
       SEED_DIR: /seed
       MEILI_URL: http://meilisearch:7700
@@ -65,6 +66,7 @@ services:
     volumes:
       - ./backend:/app
       - ./seed:/seed:ro
+      - ./data:/data  # pipeline source files (phase B1)
     depends_on:
       mysql: {condition: service_healthy}
       redis: {condition: service_healthy}
