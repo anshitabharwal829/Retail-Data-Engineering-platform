@@ -9,6 +9,9 @@ services:
       MYSQL_USER: ${MYSQL_USER:?}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      # Read by mysql-init/02-pipeline-reader.sh, which creates the pipeline's read-only user
+      PIPELINE_DB_USER: ${PIPELINE_DB_USER:-pipeline_reader}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:-}
     ports: ["127.0.0.1:${MYSQL_PORT:-3307}:3306"]
     volumes:
       - mysql_data:/var/lib/mysql
@@ -90,6 +93,27 @@ services:
       - ./frontend/eslint.config.js:/app/eslint.config.js
     depends_on:
       backend: {condition: service_healthy}
+
+  # The data pipeline (phase B). Not started by `docker compose up`; run a job with
+  #   docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion
+  pipeline:
+    build: ./data-platform
+    profiles: ["pipeline"]
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      PIPELINE_DB_USER: ${PIPELINE_DB_USER:-pipeline_reader}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:-}
+      DATA_DIR: /data
+      API_BASE_URL: http://backend:8000
+    volumes:
+      - ./data-platform:/app
+      - ./data:/data
+      # The export's queries and row shaping, so both extraction paths write the same files
+      - ./backend/scripts:/opt/backend/scripts:ro
+    depends_on:
+      mysql: {condition: service_healthy}
 
 volumes:
   mysql_data:

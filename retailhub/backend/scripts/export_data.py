@@ -84,13 +84,17 @@ SELECT p.id AS product_id, p.name AS product_name, p.slug, p.sku, p.brand, p.des
        p.category_id, c.name AS category_name, parent.name AS parent_category_name,
        p.base_price, p.sale_price, p.sale_start, p.sale_end, p.is_active,
        COALESCE(v.stock, 0) AS stock_quantity, COALESCE(v.variants, 0) AS variant_count,
-       p.created_at, p.updated_at
+       p.created_at,
+       -- stock and category names are part of the row, so their changes count too (incremental loads)
+       GREATEST(p.updated_at, c.updated_at, COALESCE(parent.updated_at, c.updated_at),
+                COALESCE(v.updated_at, p.updated_at)) AS updated_at
 FROM products p
 JOIN categories c ON c.id = p.category_id
 LEFT JOIN categories parent ON parent.id = c.parent_id
 LEFT JOIN (
-    SELECT product_id, SUM(stock_quantity) AS stock, COUNT(*) AS variants
-    FROM product_variants WHERE is_active GROUP BY product_id) v ON v.product_id = p.id
+    SELECT product_id, SUM(CASE WHEN is_active THEN stock_quantity ELSE 0 END) AS stock,
+           SUM(is_active) AS variants, MAX(updated_at) AS updated_at
+    FROM product_variants GROUP BY product_id) v ON v.product_id = p.id
 ORDER BY p.id
 """
 
@@ -325,6 +329,28 @@ async def write_jsonl(path: Path, rows: Rows) -> int:
 
 Writer = Callable[[Path, Rows], Any]
 
+# CSV column order (also used by the pipeline's MySQL extractor, so both write the same files)
+COLUMNS: dict[str, list[str]] = {
+    "customers": ["customer_id", "customer_name", "email", "phone", "city", "state", "pincode",
+                  "role", "is_active", "created_at", "updated_at"],
+    "orders": ["order_id", "line_no", "order_number", "customer_id", "product_id", "variant_id", "sku",
+               "quantity", "unit_price", "discount_per_unit", "line_total", "order_status",
+               "source_status", "shipping_city", "order_timestamp", "updated_at"],
+    "payments": ["payment_id", "order_id", "order_number", "payment_method", "payment_status", "amount",
+                 "currency", "payment_timestamp", "updated_at"],
+    "inventory": ["product_id", "variant_id", "sku", "warehouse_id", "stock_quantity",
+                  "low_stock_threshold", "is_active", "updated_at"],
+}
+# Sort order of each query, for wrapping it in an incremental filter
+ORDER_BY = {
+    "customers": "customer_id",
+    "products": "product_id",
+    "orders": "order_id, line_no",
+    "payments": "order_id",
+    "inventory": "product_id, variant_id",
+    "events": "event_timestamp, event_id",
+}
+
 
 def csv_writer(columns: list[str]) -> Writer:
     return lambda path, rows: write_csv(path, columns, rows)
@@ -332,20 +358,11 @@ def csv_writer(columns: list[str]) -> Writer:
 
 # name -> (file, query, row function, writer)
 DATASETS: dict[str, tuple[str, str, Callable[[Row], Row], Writer]] = {
-    "customers": ("customers.csv", CUSTOMERS_SQL, customer_row, csv_writer([
-        "customer_id", "customer_name", "email", "phone", "city", "state", "pincode",
-        "role", "is_active", "created_at", "updated_at"])),
+    "customers": ("customers.csv", CUSTOMERS_SQL, customer_row, csv_writer(COLUMNS["customers"])),
     "products": ("products.json", PRODUCTS_SQL, product_row, write_json),
-    "orders": ("orders.csv", ORDERS_SQL, order_row, csv_writer([
-        "order_id", "line_no", "order_number", "customer_id", "product_id", "variant_id", "sku",
-        "quantity", "unit_price", "discount_per_unit", "line_total", "order_status",
-        "source_status", "shipping_city", "order_timestamp", "updated_at"])),
-    "payments": ("payments.csv", PAYMENTS_SQL, payment_row, csv_writer([
-        "payment_id", "order_id", "order_number", "payment_method", "payment_status", "amount",
-        "currency", "payment_timestamp", "updated_at"])),
-    "inventory": ("inventory.csv", INVENTORY_SQL, inventory_row, csv_writer([
-        "product_id", "variant_id", "sku", "warehouse_id", "stock_quantity",
-        "low_stock_threshold", "is_active", "updated_at"])),
+    "orders": ("orders.csv", ORDERS_SQL, order_row, csv_writer(COLUMNS["orders"])),
+    "payments": ("payments.csv", PAYMENTS_SQL, payment_row, csv_writer(COLUMNS["payments"])),
+    "inventory": ("inventory.csv", INVENTORY_SQL, inventory_row, csv_writer(COLUMNS["inventory"])),
     "events": ("events.jsonl", EVENTS_SQL, event_row, write_jsonl),
 }
 

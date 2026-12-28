@@ -3,7 +3,7 @@
 A full-stack e-commerce site that will later feed a data engineering pipeline.
 Everything runs locally and is free. All data is synthetic.
 
-**Status:** the website (phases A0–A8) is complete. The data platform (phase B) has started: B1, the source files, is done.
+**Status:** the website (phases A0–A8) is complete. The data platform (phase B) has started: B1 (source files) and B2 (extractors) are done.
 
 - [Setup](#setup)
 - [Architecture](#architecture)
@@ -183,6 +183,20 @@ docker compose exec backend python -m scripts.verify_exports --input-dir /data/d
 
 `data/` is on your machine (mounted at `/data` in the backend) and git ignores it. The export
 takes about 2 minutes; `events.jsonl` is about 450 MB.
+
+### Data pipeline (phase B2 onwards)
+
+The pipeline lives in [`data-platform/`](data-platform/README.md) and runs in its own container,
+which `docker compose up` does not start:
+
+```bash
+docker compose run --rm pipeline python -m pipeline.ingestion.file_ingestion                  # files → data/landing/
+docker compose run --rm pipeline python -m pipeline.ingestion.mysql_extractor --incremental   # MySQL → data/landing/
+```
+
+It reads MySQL as `pipeline_reader`, a user that can only `SELECT`. New databases create it from
+`PIPELINE_DB_PASSWORD` in `.env`; on an existing one, run
+`docker compose exec mysql bash /docker-entrypoint-initdb.d/02-pipeline-reader.sh` once.
 
 Forgot-password is a mock: the reset link is written to the backend log
 (`docker compose logs backend`) instead of being emailed.

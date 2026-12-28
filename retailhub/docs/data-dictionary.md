@@ -71,7 +71,8 @@ Only accounts with `role = 'customer'` (staff accounts are left out). **No passw
 | `active` | boolean | no | `false` = hidden from the shop |
 | `stock_quantity` | integer | no | Sum over the product's active variants |
 | `variant_count` | integer | no | Active variants |
-| `created_at`, `updated_at` | timestamp | no | |
+| `created_at` | timestamp | no | |
+| `updated_at` | timestamp | no | Latest of the product, its variants (stock) and its categories, so a stock change counts as a change |
 
 ## Orders: `orders.csv`
 

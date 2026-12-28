@@ -39,6 +39,30 @@ jobs:
         run: mypy
         working-directory: retailhub/backend
 
+  pipeline:
+    name: Data pipeline lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: retailhub/data-platform
+    env:
+      PYTHONPATH: ${{ github.workspace }}/retailhub/backend  # the export definitions the extractor reuses
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: retailhub/data-platform/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Ruff
+        run: ruff check .
+      - name: mypy
+        run: mypy
+      - name: Unit tests (database tests run in the stack job)
+        run: pytest -q
+
   frontend:
     name: Frontend lint, tests and build
     runs-on: ubuntu-latest
@@ -65,7 +89,7 @@ jobs:
 
   stack:
     name: Backend tests and end-to-end test
-    needs: [backend-lint, frontend]
+    needs: [backend-lint, pipeline, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -79,11 +103,14 @@ jobs:
             -e "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" \
             -e "s/^SEED_PASSWORD=.*/SEED_PASSWORD=$(openssl rand -hex 8)/" \
             -e "s/^MEILI_MASTER_KEY=.*/MEILI_MASTER_KEY=$(openssl rand -hex 16)/" \
+            -e "s/^PIPELINE_DB_PASSWORD=.*/PIPELINE_DB_PASSWORD=$(openssl rand -hex 12)/" \
             .env
       - name: Start the stack
         run: docker compose up -d --build --wait
       - name: Backend tests with coverage (70% minimum)
         run: docker compose exec -T -e COVERAGE_FILE=/tmp/.coverage backend pytest -p no:cacheprovider --cov --cov-report=term
+      - name: Pipeline tests against MySQL (read-only user)
+        run: docker compose run --rm -T -e PIPELINE_REQUIRE_DB=1 pipeline pytest -q
       - name: Seed accounts and catalog
         run: |
           docker compose exec -T backend python -m commands.seed_users
