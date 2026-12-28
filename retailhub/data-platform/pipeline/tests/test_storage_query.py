@@ -1,4 +1,4 @@
-"""B8: Parquet everywhere, the partition layout, DuckDB over the lake and the .sql files."""
+"""B8: Parquet everywhere, the partition layout, DuckDB over the lake, the .sql files and the benchmark."""
 
 import json
 from collections.abc import Iterator
@@ -10,6 +10,8 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from pipeline.__main__ import main as pipeline_main
+from pipeline.benchmarks.format_comparison import main as benchmark_main
+from pipeline.benchmarks.format_comparison import update_doc
 from pipeline.catalog import CatalogError, load_catalog
 from pipeline.catalog.catalog import parse
 from pipeline.common import storage
@@ -207,3 +209,21 @@ def load_catalog_dict() -> dict[str, object]:
     loaded: dict[str, object] = yaml.safe_load(path.read_text(encoding="utf-8"))
     return loaded
 
+
+def test_benchmark_writes_the_tables(lake: Path, tmp_path: Path) -> None:
+    doc = tmp_path / "performance.md"
+    doc.write_text("# x\n<!-- format-comparison:start -->\nold\n<!-- format-comparison:end -->\n"
+                   "<!-- partition-pruning:start -->\n<!-- partition-pruning:end -->\nend\n", encoding="utf-8")
+    assert benchmark_main(["--lake-dir", str(lake), "--output-dir", str(tmp_path / "bench"), "--runs", "1", "--update-doc", str(doc)]) == 0
+    report = json.loads((tmp_path / "bench/format_comparison.json").read_text())
+    sizes = {r["name"]: r["size_bytes"] for r in report["formats"]}
+    assert {"CSV", "JSON (lines)", "Parquet + Snappy", "Parquet + Gzip", "ORC + Snappy"} <= set(sizes)
+    assert sizes["Parquet + Snappy"] < sizes["CSV"] < sizes["JSON (lines)"]
+    assert all(r["rows"] == report["meta"]["rows"] for r in report["formats"])
+    pruned = {p["query"]: (p["files_read"], p["files_total"]) for p in report["pruning"]}
+    assert pruned["partitioned, filter on the partition columns"] == (1, 3)
+    assert pruned["partitioned, filter on order_timestamp"] == (3, 3)
+    text = doc.read_text()
+    assert "old" not in text and "| Parquet + Snappy |" in text and "1 of 3" in text and text.endswith("end\n")
+    with pytest.raises(SystemExit, match="markers"):
+        update_doc(tmp_path / "bench/format_comparison.md", {"format-comparison": "x"})
