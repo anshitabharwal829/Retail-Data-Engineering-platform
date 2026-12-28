@@ -8,7 +8,9 @@
   every session is also set READ ONLY. A bug here can be slow; it cannot change the shop's data.
 - **Same queries as the export.** It runs the SQL and row shaping of backend/scripts/export_data.py,
   so a full load writes byte-for-byte the files `scripts.export_data` writes.
-- **Incremental by watermark.** data/watermarks.json holds, per dataset, the newest updated_at
+- **Incremental by watermark.** Run by the pipeline (`python -m pipeline.ingestion --source mysql`,
+  phase B11), the watermark is the lake's: <lake>/state/watermarks.json, the newest updated_at
+  processed, moved only when the whole pipeline run succeeds. Run on its own, data/watermarks.json holds, per dataset, the newest updated_at
   landed so far. An incremental run selects only rows with a later updated_at. A dataset without
   a watermark gets a full load. The watermark moves only after the file and its manifest are
   safely written, so a failed run is simply repeated next time.
@@ -144,12 +146,17 @@ class Result:
     message: str = ""
 
 
-def extract_dataset(name: str, fetch: Fetch, output_dir: Path, watermark_file: Path, incremental: bool,
-                    log: JobLogger, run_started: datetime, sleep: Callable[[float], None] | None = None) -> Result:
+def extract_dataset(name: str, fetch: Fetch, output_dir: Path, watermark_file: Path | None, incremental: bool,
+                    log: JobLogger, run_started: datetime, sleep: Callable[[float], None] | None = None,
+                    since: dict[str, str | None] | None = None) -> Result:
+    """watermark_file: the extractor's own watermarks (moved after each dataset lands). None: the pipeline's
+    store (B11) gives `since`, and moves it itself, only once the whole run has succeeded."""
     started_at = utc_now()
     started = time.monotonic()
-    marks = load_watermarks(watermark_file)
-    previous = marks.get(name, {}).get("last_updated_at") if incremental else None
+    if watermark_file is not None:
+        previous = load_watermarks(watermark_file).get(name, {}).get("last_updated_at") if incremental else None
+    else:
+        previous = (since or {}).get(name) if incremental else None
     mode = "incremental" if previous else "full"
     if incremental and not previous:
         log.info("No watermark yet: full load", dataset=name)
@@ -207,10 +214,11 @@ def extract_dataset(name: str, fetch: Fetch, output_dir: Path, watermark_file: P
         "watermark_from": previous, "watermark_to": newest, "status": status,
         "started_at": iso(started_at), "finished_at": iso(utc_now()),
     })
-    marks = load_watermarks(watermark_file)  # re-read: other datasets may have moved meanwhile
-    marks[name] = {"last_updated_at": newest, "last_run": iso(utc_now()), "last_rows": rows, "last_mode": mode,
-                   "last_batch": str(target_dir)}
-    write_json_atomic(watermark_file, marks)
+    if watermark_file is not None:
+        marks = load_watermarks(watermark_file)  # re-read: other datasets may have moved meanwhile
+        marks[name] = {"last_updated_at": newest, "last_run": iso(utc_now()), "last_rows": rows, "last_mode": mode,
+                       "last_batch": str(target_dir)}
+        write_json_atomic(watermark_file, marks)
 
     if mode == "incremental":
         message = f"Extracted {rows:,} new/updated rows for {name} (watermark: {previous} → {newest})"
@@ -231,11 +239,11 @@ def _remove_if_empty(directory: Path) -> None:
             break
 
 
-def extract(fetch: Fetch, names: list[str], output_dir: Path, watermark_file: Path, incremental: bool, log: JobLogger,
-            sleep: Callable[[float], None] | None = None) -> list[Result]:
+def extract(fetch: Fetch, names: list[str], output_dir: Path, watermark_file: Path | None, incremental: bool, log: JobLogger,
+            sleep: Callable[[float], None] | None = None, since: dict[str, str | None] | None = None) -> list[Result]:
     log.info("MySQL extraction started", mode="incremental" if incremental else "full", datasets=names, output_dir=str(output_dir))
     run_started = utc_now()
-    return [extract_dataset(n, fetch, output_dir, watermark_file, incremental, log, run_started, sleep) for n in names]
+    return [extract_dataset(n, fetch, output_dir, watermark_file, incremental, log, run_started, sleep, since) for n in names]
 
 
 def render(results: list[Result], output_dir: Path) -> str:
