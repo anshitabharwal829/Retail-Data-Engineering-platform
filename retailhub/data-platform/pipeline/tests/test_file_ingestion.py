@@ -158,7 +158,7 @@ def test_log_lines_are_json(src, tmp_path):
     ingest(src, tmp_path / "raw", ["customers"], log)
     entries = [json.loads(line) for line in stream.getvalue().splitlines()]
     landed_entry = next(e for e in entries if e["message"] == "Landed 1 rows")
-    assert landed_entry["run_id"] == log.run_id and landed_entry["job_name"] == "file_ingestion"
+    assert landed_entry["run_id"] == log.run_id and landed_entry["job"] == "file_ingestion"
     assert landed_entry["dataset"] == "customers" and landed_entry["level"] == "INFO"
     assert landed_entry["rows"] == 1 and "duration_seconds" in landed_entry and landed_entry["timestamp"].endswith("Z")
 

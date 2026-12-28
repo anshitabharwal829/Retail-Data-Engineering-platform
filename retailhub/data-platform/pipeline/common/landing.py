@@ -25,8 +25,8 @@ def iso(moment: datetime) -> str:
 
 
 def batch_dir(landing_dir: Path, dataset: str, started: datetime, run_id: str) -> Path:
-    stamp = started.astimezone(UTC)
-    return landing_dir / dataset / f"ingest_date={stamp:%Y-%m-%d}" / f"batch_id={stamp:%Y%m%dT%H%M%SZ}-{run_id[:8]}"
+    stamp = started.astimezone(UTC)  # the batch ends with the run id's last 8 characters, its random part
+    return landing_dir / dataset / f"ingest_date={stamp:%Y-%m-%d}" / f"batch_id={stamp:%Y%m%dT%H%M%SZ}-{run_id[-8:]}"
 
 
 def sha256(path: Path) -> str:
